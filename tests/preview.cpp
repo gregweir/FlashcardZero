@@ -29,6 +29,18 @@ bool on_screen(const std::string& text, lv_obj_t* obj = lv_screen_active()) {
     return false;
 }
 
+bool has_glyph(const std::string& label, std::uint32_t codepoint, lv_obj_t* obj = lv_screen_active()) {
+    if (lv_obj_check_type(obj, &lv_label_class) && lv_label_get_text(obj) == label) {
+        lv_font_glyph_dsc_t glyph{};
+        return lv_font_get_glyph_dsc(lv_obj_get_style_text_font(obj, LV_PART_MAIN), &glyph, codepoint, 0) &&
+               !glyph.is_placeholder;
+    }
+    for (std::uint32_t i = 0; i < lv_obj_get_child_count(obj); ++i) {
+        if (has_glyph(label, codepoint, lv_obj_get_child(obj, static_cast<int>(i)))) return true;
+    }
+    return false;
+}
+
 void press(App& app, Keyboard& keyboard, SDL_Keycode code) {
     for (auto type : {SDL_KEYDOWN, SDL_KEYUP}) {
         SDL_Event event{};
@@ -130,8 +142,12 @@ int main(int argc, char** argv) try {
         snapshot(captures, "summary");
         press(app, keyboard, SDLK_RETURN);
         press(app, keyboard, SDLK_UP);
+        fs::rename(home.path / "decks/morse_characters.csv", home.path / "morse_characters.csv");
+        press(app, keyboard, SDLK_n);
         press(app, keyboard, SDLK_RETURN);
-        check(on_screen("Cards graded    0"), "daily limit is shared between decks");
+        press(app, keyboard, SDLK_RETURN);
+        check(on_screen("Cards graded    0"), "moving a deck preserves its contribution to the daily limit");
+        fs::rename(home.path / "morse_characters.csv", home.path / "decks/morse_characters.csv");
         press(app, keyboard, SDLK_RETURN);
         press(app, keyboard, SDLK_F1);
         check(on_screen("New cards per day"), "open settings with F1");
@@ -181,6 +197,17 @@ int main(int argc, char** argv) try {
         check(on_screen("Save this file as UTF-8 text."), "show encoding error, isolated to its own deck");
         press(restarted, keyboard, SDLK_q);
         check(!restarted.running(), "quit from error screen");
+    }
+    {
+        TempHome multilingual;
+        fs::create_directory(multilingual.path / "decks");
+        std::ofstream(multilingual.path / "decks/language.csv") << "あ,日本語\n";
+        Keyboard keyboard;
+        App app(multilingual.path);
+        press(app, keyboard, SDLK_RETURN);
+        check(has_glyph("あ", 0x3042), "draw a hiragana question glyph");
+        press(app, keyboard, SDLK_SPACE);
+        check(has_glyph("日本語", 0x65e5), "draw a CJK answer glyph");
     }
     lv_deinit();
     return EXIT_SUCCESS;

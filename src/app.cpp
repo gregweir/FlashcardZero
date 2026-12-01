@@ -28,8 +28,12 @@ const char* reveal_label(Reveal reveal) {
 } // namespace
 
 App::App(const std::filesystem::path& home) : screen_(lv_screen_active()), home_(home), day_(today()) {
-    study_font_ = lv_tiny_ttf_create_data(assets::study_font, assets::study_font_size, 20);
-    text_font_ = lv_tiny_ttf_create_data(assets::study_font, assets::study_font_size, 15);
+    study_font_ = lv_tiny_ttf_create_data(assets::fcz_study_font, assets::fcz_study_font_size, 20);
+    text_font_ = lv_tiny_ttf_create_data(assets::fcz_study_font, assets::fcz_study_font_size, 15);
+    study_fallback_ = lv_tiny_ttf_create_data(assets::fcz_cjk_font, assets::fcz_cjk_font_size, 20);
+    text_fallback_ = lv_tiny_ttf_create_data(assets::fcz_cjk_font, assets::fcz_cjk_font_size, 15);
+    if (study_font_) study_font_->fallback = study_fallback_;
+    if (text_font_) text_font_->fallback = text_fallback_;
     refresh_decks();
     render();
 }
@@ -38,6 +42,8 @@ App::~App() {
     lv_obj_clean(screen_);
     if (study_font_) lv_tiny_ttf_destroy(study_font_);
     if (text_font_) lv_tiny_ttf_destroy(text_font_);
+    if (study_fallback_) lv_tiny_ttf_destroy(study_fallback_);
+    if (text_fallback_) lv_tiny_ttf_destroy(text_fallback_);
 }
 
 void App::refresh_decks() {
@@ -46,6 +52,7 @@ void App::refresh_decks() {
         disk_->install_starters();
         const auto previous = selected_ < decks_.size() ? decks_[selected_].file : std::filesystem::path{};
         decks_ = disk_->load_decks();
+        unlisted_introductions_ = disk_->unlisted_introductions(decks_);
         const auto found = std::find_if(decks_.begin(), decks_.end(),
             [&](const DeckEntry& deck) { return deck.file == previous; });
         selected_ = found == decks_.end() ? 0 : static_cast<std::size_t>(found - decks_.begin());
@@ -72,6 +79,8 @@ void App::error(std::string name, std::string message) {
 
 int App::new_remaining(const DeckState* replacement) const {
     int remaining = settings_.daily_limit;
+    const auto inactive = unlisted_introductions_.find(day_);
+    if (inactive != unlisted_introductions_.end()) remaining -= inactive->second;
     for (std::size_t i = 0; i < decks_.size() && remaining > 0; ++i) {
         const auto& state = i == selected_ && replacement ? *replacement : decks_[i].state;
         remaining -= introduced_today(state, day_);

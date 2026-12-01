@@ -35,7 +35,7 @@ Au revoir,Goodbye,greetings
 
 With `reversed=1`, both directions have their own schedule. The example makes nine cards from five rows. Separate multiple tags with semicolons. Use `reversed=0` or `reversed=1` as a tag to override the deck setting on a row. Matching question-and-answer pairs share one schedule. Changing a question or answer creates a new card. Changing the tags, display name or row order keeps its existing schedule.
 
-Save each side on one physical line. The reader accepts LF or CRLF and an optional UTF-8 byte-order mark. A deck can be up to 2 MiB with up to 4,096 bytes on either side of a card. If a deck has an encoding or CSV error, open its row for details. Correct the file on your computer, then press **N** and **Enter** to reload the deck list.
+Save each side on one physical line. The reader accepts LF or CRLF and an optional UTF-8 byte-order mark. The bundled fonts cover common European, Chinese, Japanese and Korean characters. A deck can be up to 2 MiB with up to 4,096 bytes on either side of a card. If a deck has an encoding or CSV error, open its row for details. Correct the file on your computer, then press **N** and **Enter** to reload the deck list.
 
 ## Copy a deck over SSH
 
@@ -61,7 +61,7 @@ This is an SM-2-style scheduler with four grades and whole-day intervals. Dates 
 
 Ease stays between 1.30 and 3.50. Hard, Good and Easy add at least one day to the previous interval up to the 36,500-day ceiling. The app reviews due cards first, then eligible new cards, then today's Again cards in the order they were graded.
 
-The daily limit is shared across decks. A card uses one new-card slot on its first grade, even if you choose Again. Set the limit to 3, 5, 10 or 20 in Settings. The deck list shows all unseen cards, including those past today's limit. A session allows up to 20 grades or suspensions. Ending it early lets you resume by opening the same deck. If there are cards left after the cap, open the deck to start another session. Accuracy is the percentage of grades other than Again. Suspended cards stay out of review until restored.
+The daily limit is shared across decks. A card uses one new-card slot on its first grade, even if you choose Again or move its CSV aside afterward. Set the limit to 3, 5, 10 or 20 in Settings. The deck list shows all unseen cards, including those past today's limit. A session allows up to 20 grades or suspensions. Ending it early lets you resume by opening the same deck. If there are cards left after the cap, open the deck to start another session. Accuracy is the percentage of grades other than Again. Suspended cards stay out of review until restored.
 
 For a lowercase `.csv` extension, progress lives at `~/decks/.state/<csv-stem>.json`. Files with other capitalizations keep their progress in `~/decks/.state/.variants/`. Settings are at `~/.config/flashcardzero/settings.json`. Each grade writes progress and session counts together. The app syncs a temporary file, renames it over the saved file and syncs the directory before advancing. If power goes out, the last completed save can be reopened. Keep the CSV filename the same to retain its progress. Copy your CSV files and their matching JSON files if you want a backup.
 

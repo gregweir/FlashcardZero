@@ -29,6 +29,7 @@ public:
 
     void install_starters();
     std::vector<DeckEntry> load_decks() const;
+    std::map<int, int> unlisted_introductions(const std::vector<DeckEntry>& decks) const;
     DeckState load_state(const std::filesystem::path& deck) const;
     void save_state(const std::filesystem::path& deck, const DeckState& state) const;
     Settings load_settings() const;

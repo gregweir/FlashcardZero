@@ -48,9 +48,12 @@ private:
     lv_obj_t* scroll_ = nullptr;
     lv_font_t* study_font_ = nullptr;
     lv_font_t* text_font_ = nullptr;
+    lv_font_t* study_fallback_ = nullptr;
+    lv_font_t* text_fallback_ = nullptr;
     std::filesystem::path home_;
     std::unique_ptr<Storage> disk_;
     std::vector<DeckEntry> decks_;
+    std::map<int, int> unlisted_introductions_;
     Settings settings_;
     Settings pending_;
     std::string settings_error_;

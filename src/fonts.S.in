@@ -1,0 +1,22 @@
+.section .rodata
+.balign 4
+.global fcz_study_font
+fcz_study_font:
+.incbin "@STUDY_FONT@"
+.Lstudy_end:
+.balign 4
+.global fcz_study_font_size
+fcz_study_font_size:
+.long .Lstudy_end - fcz_study_font
+
+.balign 4
+.global fcz_cjk_font
+fcz_cjk_font:
+.incbin "@CJK_FONT@"
+.Lcjk_end:
+.balign 4
+.global fcz_cjk_font_size
+fcz_cjk_font_size:
+.long .Lcjk_end - fcz_cjk_font
+
+.section .note.GNU-stack,"",%progbits

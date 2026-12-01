@@ -14,6 +14,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/package/flashcardzero.deskt
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/applications")
 install(FILES packaging/flashcardzero.png DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/share/images")
 install(FILES README.md LICENSE assets/fonts/DejaVu-LICENSE.txt
+    assets/fonts/DroidSans-LICENSE.txt assets/fonts/DroidSans-NOTICE.txt
     "${lvgl_SOURCE_DIR}/LICENCE.txt" "${nlohmann_json_SOURCE_DIR}/LICENSE.MIT"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 
@@ -27,5 +28,5 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${APP_MAINTAINER}")
 set(CPACK_DEBIAN_PACKAGE_RELEASE 1)
 set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE arm64)
 set(CPACK_DEBIAN_PACKAGE_SECTION education)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6, libstdc++6, libgcc-s1")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6 (>= 2.38), libstdc++6 (>= 13.2), libgcc-s1")
 include(CPack)

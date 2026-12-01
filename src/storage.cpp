@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -210,9 +211,9 @@ std::vector<DeckEntry> Storage::load_decks() const {
         entry.deck.name = valid_utf8(name) ? name : "Unnamed CSV";
         try {
             if (!valid_utf8(name)) throw std::runtime_error("Save the filename as UTF-8 text.");
+            entry.state = load_state(entry.file);
             const auto content = read_file(entry.file, max_deck_bytes);
             if (!content) continue;
-            entry.state = load_state(entry.file);
             entry.deck = parse_deck(name, *content);
         } catch (const std::exception& e) {
             entry.error = e.what();
@@ -223,8 +224,10 @@ std::vector<DeckEntry> Storage::load_decks() const {
     return entries;
 }
 
-DeckState Storage::load_state(const fs::path& deck) const {
-    const auto path = state_ / state_filename(deck);
+namespace {
+
+DeckState read_state(const fs::path& path, const fs::path& relative) {
+    if (relative.has_parent_path() && !fs::is_directory(fs::symlink_status(path.parent_path()))) return {};
     const auto data = read_file(path, max_state_bytes);
     if (!data) return {};
     try {
@@ -254,8 +257,44 @@ DeckState Storage::load_state(const fs::path& deck) const {
         }
         return state;
     } catch (const std::exception&) {
-        throw std::runtime_error("Progress file is unreadable. Check ~/decks/.state/" + state_filename(deck).string() + ".");
+        throw std::runtime_error("Progress file is unreadable. Check ~/decks/.state/" + relative.string() + ".");
     }
+}
+
+} // namespace
+
+DeckState Storage::load_state(const fs::path& deck) const {
+    const auto relative = state_filename(deck);
+    return read_state(state_ / relative, relative);
+}
+
+std::map<int, int> Storage::unlisted_introductions(const std::vector<DeckEntry>& decks) const {
+    std::set<fs::path> listed;
+    for (const auto& deck : decks) {
+        try {
+            listed.insert(state_filename(deck.file));
+        } catch (const std::runtime_error&) {
+            // A CSV filename that cannot have a state file has no saved introductions.
+        }
+    }
+    std::map<int, int> counts;
+    for (const auto& folder : {state_, state_ / ".variants"}) {
+        if (!fs::is_directory(fs::symlink_status(folder))) continue;
+        for (const auto& entry : fs::directory_iterator(folder)) {
+            const auto relative = entry.path().lexically_relative(state_);
+            if (relative.extension() != ".json" || listed.count(relative) ||
+                !fs::is_regular_file(entry.symlink_status())) continue;
+            // Someone may have moved the CSV aside without removing its study history.
+            try {
+                for (const auto& card : read_state(entry.path(), relative).cards) {
+                    if (card.second.introduced >= 0) ++counts[card.second.introduced];
+                }
+            } catch (const std::exception&) {
+                // An unreadable file has no verifiable introductions to count.
+            }
+        }
+    }
+    return counts;
 }
 
 void Storage::save_state(const fs::path& deck, const DeckState& state) const {

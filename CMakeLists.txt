@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.22)
-project(flashcardzero VERSION 0.1.0 LANGUAGES C CXX)
+project(flashcardzero VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 option(USE_DESKTOP "Build the SDL2 desktop preview" ON)
 set(APP_FRAMEBUFFER_DEVICE "/dev/fb0" CACHE STRING "Linux framebuffer")
@@ -39,20 +39,21 @@ endif()
 
 set(DECK_ASSETS "${PROJECT_SOURCE_DIR}/assets/decks")
 set(STUDY_FONT "${PROJECT_SOURCE_DIR}/assets/fonts/DejaVuSans.ttf")
+set(CJK_FONT "${PROJECT_SOURCE_DIR}/assets/fonts/DroidSansFallbackFull.ttf")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${DECK_ASSETS}/morse_characters.csv" "${DECK_ASSETS}/cardputer_basics.csv" "${STUDY_FONT}")
+    "${DECK_ASSETS}/morse_characters.csv" "${DECK_ASSETS}/cardputer_basics.csv")
 file(READ "${DECK_ASSETS}/morse_characters.csv" MORSE_CSV)
 file(READ "${DECK_ASSETS}/cardputer_basics.csv" BASICS_CSV)
-file(READ "${STUDY_FONT}" FONT_HEX HEX)
-string(REGEX REPLACE "(................................)" "\\1\n" FONT_BYTES "${FONT_HEX}")
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," FONT_BYTES "${FONT_BYTES}")
 configure_file(src/assets.cpp.in generated/assets.cpp @ONLY)
+configure_file(src/fonts.S.in generated/fonts.S @ONLY)
+set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S" PROPERTY
+    OBJECT_DEPENDS "${STUDY_FONT};${CJK_FONT}")
 
 add_library(study STATIC src/study.cpp src/storage.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/assets.cpp")
 target_include_directories(study PUBLIC src)
 target_link_libraries(study PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(study_view STATIC src/app.cpp)
+add_library(study_view STATIC src/app.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S")
 target_link_libraries(study_view PUBLIC study lvgl)
 
 add_executable(flashcardzero src/main.cpp src/keyboard.cpp)
