@@ -13,12 +13,12 @@ On its first launch with an empty `~/decks/` folder, FlashcardZero adds two deck
 
 | Screen | Keys |
 | --- | --- |
-| Deck list | **Up/Down** to select, **Enter** to open, **N** to see how to add decks, **Fn+1** for settings, **U** to restore suspended cards, **Q** to quit |
-| Review | **Space** or **Enter** to reveal by default, **1** Again, **2** Hard, **3** Good, **4** Easy after reveal. **S**, then **Y**, to suspend. **X** to end the session and see the summary |
-| Summary | **Enter** to return to decks |
-| Settings | **Up/Down** to choose a row, **Left/Right** to change it, **Enter** to save, **Esc** to cancel |
+| Deck list | **F/X** to select, **Enter** to open, **N** to see how to add decks, **T** for settings, **U** to restore suspended cards, **Esc** or **Q** to quit |
+| Review | **Space** or **Enter** to reveal by default. **1** Again, **2** Hard, **3** Good, **4** Easy after reveal. After **1**, press **Space** or **Enter** to continue. **B** undoes the last grade. **S**, then **Y**, suspends a card. **E** opens the summary, and **Esc** goes back to the deck list |
+| Summary | **B** undoes the last grade, **Enter** returns to decks, and **Esc** goes back one screen |
+| Settings | **F/X** to choose a row, **Z/C** to change it, **Enter** to save, **Esc** to cancel |
 
-On the Zero, **Fn+F/X/Z/C** are the arrow keys. **Fn+H** toggles the help overlay, and holding **Esc** returns to HOME. On the desktop, use the arrow keys, **F1** for settings and **H** for help. Use **Up/Down** to read longer cards.
+On the Zero, **F/X/Z/C** act as arrow keys on their own. **F/X** also scroll longer cards. **H** opens keyboard help. **Esc** closes help or goes back one screen. From the deck list, **Esc** exits to HOME. The system arrow shortcuts, **Fn+1** for settings and **Fn+H** for help still work. On the desktop, you can also use the arrow keys and **F1** for settings.
 
 ## Make a deck
 
@@ -54,14 +54,16 @@ This is an SM-2-style scheduler with four grades and whole-day intervals. Dates 
 
 | Grade | Schedule |
 | --- | --- |
-| **1 Again** | Lower ease by 0.20. The card stays due today and comes back after other available cards. |
+| **1 Again** | Lower ease by 0.20. The app saves the grade and leaves the answer visible until you press **Space** or **Enter**. The missed card comes back after other available cards, or immediately if it is the only card left. |
 | **2 Hard** | Lower ease by 0.15. Review tomorrow if the previous interval was zero. Otherwise multiply the previous interval by 1.20. |
 | **3 Good** | Keep the same ease. Review tomorrow if the previous interval was zero. Otherwise multiply the previous interval by ease. |
 | **4 Easy** | Raise ease by 0.15. Review in four days if the previous interval was zero. Otherwise multiply the previous interval by the new ease plus 0.30. |
 
 Ease stays between 1.30 and 3.50. Hard, Good and Easy add at least one day to the previous interval up to the 36,500-day ceiling. The app reviews due cards first, then eligible new cards, then today's Again cards in the order they were graded.
 
-The daily limit is shared across decks. A card uses one new-card slot on its first grade, even if you choose Again or move its CSV aside afterward. Set the limit to 3, 5, 10 or 20 in Settings. The deck list shows all unseen cards, including those past today's limit. A session allows up to 20 grades or suspensions. Ending it early lets you resume by opening the same deck. If there are cards left after the cap, open the deck to start another session. Accuracy is the percentage of grades other than Again. Suspended cards stay out of review until restored.
+The daily limit is shared across decks. A card uses one new-card slot on its first grade, even if you choose Again or move its CSV aside afterward. Set the limit to 3, 5, 10 or 20 in Settings. The deck list shows the number available today and the slots left across all decks. Each row still shows all unseen cards for that deck. A session allows up to 20 grades or suspensions. Ending it early lets you resume by opening the same deck. If there are cards left after the cap, open the deck to start another session. Accuracy is the percentage of grades other than Again. Suspended cards stay out of review until restored.
+
+**B** undoes one saved grade in the current deck. It restores the old schedule and session counts and frees the new-card slot if the grade used one today. The answer reopens for grading when the card is eligible. The undo stays available after closing the app, until you use it, grade another card in that deck or suspend a card there.
 
 For a lowercase `.csv` extension, progress lives at `~/decks/.state/<csv-stem>.json`. Files with other capitalizations keep their progress in `~/decks/.state/.variants/`. Settings are at `~/.config/flashcardzero/settings.json`. Each grade writes progress and session counts together. The app syncs a temporary file, renames it over the saved file and syncs the directory before advancing. If power goes out, the last completed save can be reopened. Keep the CSV filename the same to retain its progress. Copy your CSV files and their matching JSON files if you want a backup.
 
@@ -97,7 +99,7 @@ cmake --build build/arm64 --parallel
 cpack --config build/arm64/CPackConfig.cmake -B dist
 ```
 
-Install `dist/flashcardzero_0.1.0-1_arm64.deb` on the Zero, open FlashcardZero from HOME and run the [physical test checklist](docs/DEVICE-TESTS.md). The [desktop-to-device workflow](https://www.tartanleaf.com/cardputer-zero-app-development/) explains what to check at each stage.
+Install `dist/flashcardzero_0.1.2-1_arm64.deb` on the Zero, open FlashcardZero from HOME and run the [physical test checklist](docs/DEVICE-TESTS.md). The [desktop-to-device workflow](https://www.tartanleaf.com/cardputer-zero-app-development/) explains what to check at each stage.
 
 The root `app-builder.json` supplies AppBuilder's discovery and Store metadata. Use the CMake package above or the package artifact from this repository's Actions workflow for installation and Store review. The upstream generic AppBuilder workflow can compile through the SCons entry point, but its legacy generic package adds a system service and uses the upstream maintainer.
 

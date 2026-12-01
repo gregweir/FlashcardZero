@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,10 +42,17 @@ struct Session {
     int done() const { return graded + suspended; }
 };
 
+struct GradeUndo {
+    std::string card_id;
+    std::optional<CardState> previous_card;
+    Session previous_session;
+};
+
 struct DeckState {
     std::map<std::string, CardState> cards;
     Session session;
     std::uint64_t review_sequence = 0;
+    std::optional<GradeUndo> last_grade;
 };
 
 struct Counts {
@@ -65,6 +73,7 @@ Counts summarize(const Deck& deck, const DeckState& state, int day);
 int introduced_today(const DeckState& state, int day);
 const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining);
 void record_grade(DeckState& state, const Card& card, Grade grade, int day);
+void undo_grade(DeckState& state);
 void suspend_card(DeckState& state, const Card& card);
 
 } // namespace flashcard

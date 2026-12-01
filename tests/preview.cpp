@@ -124,8 +124,10 @@ int main(int argc, char** argv) try {
         Keyboard keyboard;
         App app(home.path);
         check(on_screen("0 due / 20 new / 20 total"), "show starter deck counts");
+        check(on_screen("10 new today / 10 slots left"), "show the shared daily limit on the deck list");
         snapshot(captures, "decks");
-        press(app, keyboard, SDLK_DOWN);
+        press(app, keyboard, SDLK_x);
+        check(on_screen("2/2"), "plain X selects the next deck");
         press(app, keyboard, SDLK_RETURN);
         check(on_screen("QUESTION"), "open selected deck");
         press(app, keyboard, SDLK_3);
@@ -141,7 +143,9 @@ int main(int argc, char** argv) try {
         check(on_screen("Cards graded    10") && on_screen("100%"), "complete today's ten new cards");
         snapshot(captures, "summary");
         press(app, keyboard, SDLK_RETURN);
-        press(app, keyboard, SDLK_UP);
+        check(on_screen("0 new today / 0 slots left"), "show when the daily limit is reached");
+        press(app, keyboard, SDLK_f);
+        check(on_screen("1/2"), "plain F selects the previous deck");
         fs::rename(home.path / "decks/morse_characters.csv", home.path / "morse_characters.csv");
         press(app, keyboard, SDLK_n);
         press(app, keyboard, SDLK_RETURN);
@@ -149,12 +153,12 @@ int main(int argc, char** argv) try {
         check(on_screen("Cards graded    0"), "moving a deck preserves its contribution to the daily limit");
         fs::rename(home.path / "morse_characters.csv", home.path / "decks/morse_characters.csv");
         press(app, keyboard, SDLK_RETURN);
-        press(app, keyboard, SDLK_F1);
-        check(on_screen("New cards per day"), "open settings with F1");
+        press(app, keyboard, SDLK_t);
+        check(on_screen("New cards per day"), "open settings with plain T");
         snapshot(captures, "settings");
-        press(app, keyboard, SDLK_RIGHT);
-        press(app, keyboard, SDLK_DOWN);
-        press(app, keyboard, SDLK_LEFT);
+        press(app, keyboard, SDLK_c);
+        press(app, keyboard, SDLK_x);
+        press(app, keyboard, SDLK_z);
         press(app, keyboard, SDLK_RETURN);
         press(app, keyboard, SDLK_DOWN);
         press(app, keyboard, SDLK_RETURN);
@@ -163,6 +167,14 @@ int main(int argc, char** argv) try {
         press(app, keyboard, SDLK_RETURN);
         check(on_screen("ANSWER"), "reveal with Enter");
         press(app, keyboard, SDLK_1);
+        check(on_screen("Again saved") && on_screen("K (Kilo)"), "keep the missed answer visible");
+        snapshot(captures, "again");
+        press(app, keyboard, SDLK_x);
+        check(on_screen("Again saved"), "plain X leaves the review open");
+        press(app, keyboard, SDLK_1);
+        check(on_screen("1 / 11") && on_screen("K (Kilo)"), "one Again grade per reveal");
+        press(app, keyboard, SDLK_SPACE);
+        check(on_screen("QUESTION"), "Space continues even with Enter-only reveal");
         press(app, keyboard, SDLK_s);
         check(on_screen("Suspend this card?"), "suspension needs confirmation");
         press(app, keyboard, SDLK_ESCAPE);
@@ -170,7 +182,7 @@ int main(int argc, char** argv) try {
         press(app, keyboard, SDLK_h);
         check(on_screen("Keyboard help"), "open help");
         press(app, keyboard, SDLK_h);
-        press(app, keyboard, SDLK_x);
+        press(app, keyboard, SDLK_e);
         check(on_screen("Session paused") && on_screen("Cards graded    1"), "save paused session");
     }
     {
@@ -181,8 +193,8 @@ int main(int argc, char** argv) try {
         check(on_screen("1 / 11"), "resume session after reopening");
         press(restarted, keyboard, SDLK_s);
         press(restarted, keyboard, SDLK_y);
-        press(restarted, keyboard, SDLK_x);
-        press(restarted, keyboard, SDLK_RETURN);
+        press(restarted, keyboard, SDLK_ESCAPE);
+        check(on_screen("FlashcardZero"), "Esc returns from review to decks");
         press(restarted, keyboard, SDLK_u);
         check(on_screen("Restore suspended"), "show suspended card after save");
         press(restarted, keyboard, SDLK_RETURN);
@@ -195,8 +207,67 @@ int main(int argc, char** argv) try {
         press(restarted, keyboard, SDLK_DOWN);
         press(restarted, keyboard, SDLK_RETURN);
         check(on_screen("Save this file as UTF-8 text."), "show encoding error, isolated to its own deck");
-        press(restarted, keyboard, SDLK_q);
-        check(!restarted.running(), "quit from error screen");
+        press(restarted, keyboard, SDLK_ESCAPE);
+        check(restarted.running() && on_screen("FlashcardZero"), "Esc returns from deck error to decks");
+        press(restarted, keyboard, SDLK_ESCAPE);
+        check(!restarted.running(), "Esc on deck list exits the app");
+    }
+    {
+        TempHome undo;
+        fs::create_directory(undo.path / "decks");
+        std::ofstream(undo.path / "decks/undo.csv") << "Question,Test answer\n";
+        {
+            Keyboard keyboard;
+            App app(undo.path);
+            press(app, keyboard, SDLK_RETURN);
+            press(app, keyboard, SDLK_SPACE);
+            press(app, keyboard, SDLK_4);
+            check(on_screen("Cards graded    1"), "complete the one-card session");
+            press(app, keyboard, SDLK_ESCAPE);
+            check(on_screen("Test answer") && app.running(), "Esc from summary returns to the completed card");
+            press(app, keyboard, SDLK_4);
+            check(on_screen("Test answer"), "completed review keeps the saved card read-only");
+        }
+        {
+            Keyboard keyboard;
+            App reopened(undo.path);
+            check(on_screen("0 new today / 9 slots left"), "first grade consumes a slot");
+            press(reopened, keyboard, SDLK_RETURN);
+            press(reopened, keyboard, SDLK_b);
+            check(on_screen("Test answer") && on_screen("0 / 1"), "undo on reopening restores the card for grading");
+            press(reopened, keyboard, SDLK_h);
+            press(reopened, keyboard, SDLK_ESCAPE);
+            check(on_screen("Test answer"), "Esc closes help first");
+            press(reopened, keyboard, SDLK_e);
+            check(on_screen("Session paused"), "E opens the paused summary");
+            press(reopened, keyboard, SDLK_ESCAPE);
+            check(on_screen("Test answer"), "Esc from paused summary resumes the review");
+            press(reopened, keyboard, SDLK_ESCAPE);
+            check(on_screen("1 new today / 10 slots left"), "undo releases the daily slot");
+            press(reopened, keyboard, SDLK_ESCAPE);
+            check(!reopened.running(), "leave the app from the deck list");
+        }
+    }
+    {
+        TempHome retry;
+        fs::create_directory(retry.path / "decks");
+        std::ofstream(retry.path / "decks/retry.csv") << "First prompt,First answer\nSecond prompt,Second answer\n";
+        Keyboard keyboard;
+        App app(retry.path);
+        press(app, keyboard, SDLK_RETURN);
+        press(app, keyboard, SDLK_SPACE);
+        press(app, keyboard, SDLK_1);
+        check(on_screen("First answer") && fs::is_regular_file(retry.path / "decks/.state/retry.json"),
+              "save Again before the learner continues");
+        press(app, keyboard, SDLK_SPACE);
+        check(on_screen("Second prompt"), "continue to another available card");
+        press(app, keyboard, SDLK_SPACE);
+        press(app, keyboard, SDLK_3);
+        check(on_screen("First prompt"), "retry when other cards are done");
+        press(app, keyboard, SDLK_SPACE);
+        press(app, keyboard, SDLK_1);
+        press(app, keyboard, SDLK_RETURN);
+        check(on_screen("First prompt"), "retry immediately when it is the only card left");
     }
     {
         TempHome multilingual;

@@ -1,6 +1,6 @@
 {
   "package_name": "flashcardzero",
-  "version": "0.1.0-1",
+  "version": "0.1.2-1",
   "app_name": "FlashcardZero",
   "bin_name": "flashcardzero",
   "description": "Offline spaced-repetition flashcards for M5Stack Cardputer Zero",

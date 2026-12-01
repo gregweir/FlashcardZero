@@ -234,7 +234,9 @@ const Card* next_card(const Deck& deck, const DeckState& state, int day, int new
 }
 
 void record_grade(DeckState& state, const Card& card, Grade grade, int day) {
-    auto& saved = state.cards[card.id];
+    const auto [entry, inserted] = state.cards.try_emplace(card.id);
+    auto& saved = entry->second;
+    state.last_grade = GradeUndo{card.id, inserted ? std::optional<CardState>{} : saved, state.session};
     if (saved.introduced < 0) saved.introduced = day;
     const int prior = saved.interval;
     switch (grade) {
@@ -262,9 +264,19 @@ void record_grade(DeckState& state, const Card& card, Grade grade, int day) {
     if (grade != Grade::again) ++state.session.correct;
 }
 
+void undo_grade(DeckState& state) {
+    if (!state.last_grade) return;
+    const auto& undo = *state.last_grade;
+    if (undo.previous_card) state.cards.insert_or_assign(undo.card_id, *undo.previous_card);
+    else state.cards.erase(undo.card_id);
+    state.session = undo.previous_session;
+    state.last_grade.reset();
+}
+
 void suspend_card(DeckState& state, const Card& card) {
     state.cards[card.id].suspended = true;
     ++state.session.suspended;
+    state.last_grade.reset();
 }
 
 } // namespace flashcard

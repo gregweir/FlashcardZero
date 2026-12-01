@@ -2,7 +2,7 @@
 
 - **FlashcardZero**
 - **Share code** `FCZ0` (last character is zero)
-- **Package** `flashcardzero` · **Version** `0.1.0-1` · **Architecture** ARM64
+- **Package** `flashcardzero` · **Version** `0.1.2-1` · **Architecture** ARM64
 - **Category** Education · **Licence** MIT
 - **Maintainer** Greg Weir VA1GW · `gweir@tartanleaf.com`
 

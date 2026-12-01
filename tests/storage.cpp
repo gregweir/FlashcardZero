@@ -53,6 +53,33 @@ int main() try {
         check(state.session.graded == 1 && state.session.correct == 1 &&
               state.cards.begin()->second.due_day == 20004 && state.cards.begin()->second.introduced == 20000,
               "grade and session counters survive reopening");
+        const auto deck = parse_deck("one.csv", "Question,Answer\n");
+        auto regraded = state;
+        record_grade(regraded, deck.cards[0], Grade::again, 20004);
+        reopened.save_state(file, regraded);
+        auto undone = reopened.load_state(file);
+        undo_grade(undone);
+        const auto& card = undone.cards.at(deck.cards[0].id);
+        check(card.ease == 265 && card.interval == 4 && card.due_day == 20004 &&
+              card.introduced == 20000 && card.last_review == 1 &&
+              undone.session.graded == 1 && undone.session.correct == 1,
+              "undo restores the prior card schedule and accuracy from disk");
+        reopened.save_state(file, undone);
+        check(!reopened.load_state(file).last_grade, "a grade can only be undone once");
+        const auto legacy_file = home.path / "decks/legacy.csv";
+        std::ofstream(home.path / "decks/.state/legacy.json") << R"({
+            "version": 1,
+            "review_sequence": 1,
+            "session": {"graded": 1, "correct": 1, "suspended": 0, "closed": true},
+            "cards": {"Front\nBack": {
+                "ease_percent": 250, "interval_days": 1, "introduced": "2026-12-01",
+                "due_date": "2026-12-02", "last_review": 1, "suspended": false
+            }}
+        })";
+        const auto legacy = reopened.load_state(legacy_file);
+        check(!legacy.last_grade && legacy.session.closed && legacy.session.graded == 1 &&
+              legacy.cards.at("Front\nBack").due_day == parse_date("2026-12-02"),
+              "read older progress files without an undo record");
         std::ofstream(home.path / "decks/.state/one.json.tmp") << "{";
         check(reopened.load_state(file).session.graded == 1, "ignore interrupted temp file");
         std::ofstream(home.path / "decks/.state/one.json") << "{";

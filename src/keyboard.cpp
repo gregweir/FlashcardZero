@@ -4,8 +4,6 @@
 // SPDX-License-Identifier: MIT
 #include "keyboard.hpp"
 
-#include <chrono>
-#include <optional>
 #include <vector>
 
 #if FCZ_DESKTOP
@@ -21,25 +19,24 @@
 
 namespace flashcard {
 namespace {
-using Clock = std::chrono::steady_clock;
-
 #if FCZ_DESKTOP
 Key desktop_key(SDL_Keycode key) {
     switch (key) {
         case SDLK_UP: case SDLK_f: return Key::up;
-        case SDLK_DOWN: return Key::down;
+        case SDLK_DOWN: case SDLK_x: return Key::down;
         case SDLK_LEFT: case SDLK_z: return Key::left;
         case SDLK_RIGHT: case SDLK_c: return Key::right;
         case SDLK_RETURN: case SDLK_KP_ENTER: return Key::enter;
         case SDLK_SPACE: return Key::space;
         case SDLK_ESCAPE: return Key::back;
         case SDLK_h: case SDLK_HELP: return Key::help;
-        case SDLK_F1: return Key::settings;
+        case SDLK_F1: case SDLK_t: return Key::settings;
         case SDLK_n: return Key::info;
         case SDLK_q: return Key::quit;
         case SDLK_s: return Key::suspend;
-        case SDLK_x: return Key::end;
+        case SDLK_e: return Key::end;
         case SDLK_u: return Key::restore;
+        case SDLK_b: return Key::undo;
         case SDLK_y: return Key::yes;
         case SDLK_1: case SDLK_KP_1: return Key::again;
         case SDLK_2: case SDLK_KP_2: return Key::hard;
@@ -52,19 +49,20 @@ Key desktop_key(SDL_Keycode key) {
 Key device_key(unsigned code) {
     switch (code) {
         case KEY_UP: case KEY_F: return Key::up;
-        case KEY_DOWN: return Key::down;
+        case KEY_DOWN: case KEY_X: return Key::down;
         case KEY_LEFT: case KEY_Z: return Key::left;
         case KEY_RIGHT: case KEY_C: return Key::right;
         case KEY_ENTER: case KEY_KPENTER: return Key::enter;
         case KEY_SPACE: return Key::space;
         case KEY_ESC: return Key::back;
         case KEY_HELP: case KEY_H: return Key::help;
-        case KEY_F1: return Key::settings;
+        case KEY_F1: case KEY_T: return Key::settings;
         case KEY_N: return Key::info;
         case KEY_Q: return Key::quit;
         case KEY_S: return Key::suspend;
-        case KEY_X: return Key::end;
+        case KEY_E: return Key::end;
         case KEY_U: return Key::restore;
+        case KEY_B: return Key::undo;
         case KEY_Y: return Key::yes;
         case KEY_1: case KEY_KP1: return Key::again;
         case KEY_2: case KEY_KP2: return Key::hard;
@@ -112,73 +110,43 @@ public:
 
     void dispatch(App& app) {
 #if FCZ_DESKTOP
-        std::vector<Event> pending;
+        std::vector<Key> pending;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             pending.swap(events_);
         }
-        for (const auto& event : pending) {
-            if (event.cancel) escape_.reset();
-            else send(app, event.key, event.pressed);
+        for (const auto key : pending) {
+            app.key(key);
             if (!app.running()) return;
         }
 #else
         for (int fd : devices_) {
             input_event event{};
             while (read(fd, &event, sizeof(event)) == sizeof(event)) {
-                if (event.type == EV_KEY && event.value != 2) {
-                    send(app, device_key(event.code), event.value == 1);
-                }
+                if (event.type == EV_KEY && event.value == 1) app.key(device_key(event.code));
                 if (!app.running()) return;
             }
         }
 #endif
-        if (escape_ && Clock::now() - *escape_ >= std::chrono::milliseconds(700)) {
-            escape_.reset();
-            app.key(Key::home);
-        }
     }
 
 private:
-    void send(App& app, Key key, bool pressed) {
-        if (key == Key::back) {
-            if (pressed) escape_ = Clock::now();
-            else if (escape_) {
-                const bool hold = Clock::now() - *escape_ >= std::chrono::milliseconds(700);
-                escape_.reset();
-                app.key(hold ? Key::home : Key::back);
-            }
-        } else if (pressed) {
-            app.key(key);
-        }
-    }
-
-    std::optional<Clock::time_point> escape_;
 #if FCZ_DESKTOP
-    struct Event {
-        Key key;
-        bool pressed;
-        bool cancel = false;
-    };
-
     static int filter(void* context, SDL_Event* sdl) {
         auto& input = *static_cast<Input*>(context);
         std::lock_guard<std::mutex> lock(input.mutex_);
         if (sdl->type == SDL_KEYDOWN || sdl->type == SDL_KEYUP) {
-            if (!sdl->key.repeat) input.events_.push_back({desktop_key(sdl->key.keysym.sym), sdl->type == SDL_KEYDOWN});
+            if (sdl->type == SDL_KEYDOWN && !sdl->key.repeat) input.events_.push_back(desktop_key(sdl->key.keysym.sym));
             return 0;
         }
         if (sdl->type == SDL_QUIT ||
             (sdl->type == SDL_WINDOWEVENT && sdl->window.event == SDL_WINDOWEVENT_CLOSE)) {
-            input.events_.push_back({Key::home, true});
+            input.events_.push_back(Key::home);
             return 0;
-        }
-        if (sdl->type == SDL_WINDOWEVENT && sdl->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            input.events_.push_back({Key::none, false, true});
         }
         return 1;
     }
-    std::vector<Event> events_;
+    std::vector<Key> events_;
     std::mutex mutex_;
 #else
     void add(const std::filesystem::path& path) {
