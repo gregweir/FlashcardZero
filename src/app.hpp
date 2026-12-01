@@ -11,7 +11,7 @@ namespace flashcard {
 enum class Key {
     none, up, down, left, right, enter, space, back, home, help, settings,
     info, quit, suspend, end, restore, undo, review_due, tags, stats, add_card, edit_card, delete_card,
-    erase_text, play_morse, yes, again, hard, good, easy
+    erase_text, play_morse, export_history, yes, again, hard, good, easy
 };
 
 class App {
@@ -26,7 +26,8 @@ public:
     bool running() const { return running_; }
 
 private:
-    enum class Page { decks, review, summary, settings, info, suspend, restore, tag_picker, stats, editor, delete_card, error };
+    enum class Page { decks, review, summary, settings, info, suspend, restore, tag_picker, stats, editor,
+                      delete_card, exported, error };
     enum class ReviewStage { question, answer, again_saved, finished };
 
     void refresh_decks();
@@ -114,6 +115,7 @@ private:
     std::string editor_message_;
     MorseAudio morse_audio_;
     std::string morse_error_;
+    std::size_t export_count_ = 0;
 };
 
 } // namespace flashcard

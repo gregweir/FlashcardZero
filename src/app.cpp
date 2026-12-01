@@ -117,6 +117,7 @@ void App::go_back() {
         case Page::restore:
         case Page::tag_picker:
         case Page::stats:
+        case Page::exported:
             page_ = Page::decks;
             break;
         case Page::editor:
@@ -558,6 +559,14 @@ void App::key(Key key) {
                 page_ = Page::stats;
             }
             else if (key == Key::add_card) begin_edit(true);
+            else if (key == Key::export_history && disk_) {
+                try {
+                    export_count_ = disk_->export_history();
+                    page_ = Page::exported;
+                } catch (const std::exception& e) {
+                    error("Export error", e.what());
+                }
+            }
             else if (key == Key::info) page_ = Page::info;
             else if (key == Key::quit) running_ = false;
             else if (key == Key::settings) {
@@ -593,6 +602,9 @@ void App::key(Key key) {
             tag_key(key);
             break;
         case Page::stats:
+            break;
+        case Page::exported:
+            if (key == Key::enter) page_ = Page::decks;
             break;
         case Page::editor:
             break;
@@ -839,7 +851,7 @@ void App::render_help() {
     switch (page_) {
         case Page::decks:
             body("F / X   Move through decks\nEnter Open    R Review due\nN Add a deck\n"
-                 "G Tags    T Settings    V Stats\nA Add card    U Restore\nEsc or Q Exit");
+                 "G Tags    T Settings    V Stats\nW Export    A Add card\nU Restore    Esc or Q Exit");
             break;
         case Page::review:
             body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
@@ -883,6 +895,12 @@ void App::render() {
             break;
         case Page::stats:
             render_stats();
+            break;
+        case Page::exported:
+            title("Study history exported");
+            body(std::to_string(export_count_) + (export_count_ == 1 ? " review saved" : " reviews saved") +
+                 "\n~/decks/.stats/export.csv");
+            footer("Enter or Esc Back");
             break;
         case Page::editor:
             render_editor();

@@ -44,6 +44,7 @@ Key desktop_key(SDL_Keycode key) {
         case SDLK_i: return Key::edit_card;
         case SDLK_d: return Key::delete_card;
         case SDLK_p: return Key::play_morse;
+        case SDLK_w: return Key::export_history;
         case SDLK_BACKSPACE: return Key::erase_text;
         case SDLK_y: return Key::yes;
         case SDLK_1: case SDLK_KP_1: return Key::again;
@@ -78,6 +79,7 @@ Key device_key(unsigned code) {
         case KEY_I: return Key::edit_card;
         case KEY_D: return Key::delete_card;
         case KEY_P: return Key::play_morse;
+        case KEY_W: return Key::export_history;
         case KEY_BACKSPACE: return Key::erase_text;
         case KEY_Y: return Key::yes;
         case KEY_1: case KEY_KP1: return Key::again;

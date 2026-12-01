@@ -39,6 +39,7 @@ public:
     void save_settings(const Settings& settings) const;
     std::vector<ReviewEvent> study_history() const;
     void save_stats(const StudyActivity& activity) const;
+    std::size_t export_history() const;
     void edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
                    std::optional<CsvCardFields> replacement) const;
 

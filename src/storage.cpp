@@ -411,6 +411,30 @@ void Storage::save_stats(const StudyActivity& activity) const {
     atomic_write(config_ / "stats.json", stats.dump(2) + '\n');
 }
 
+std::size_t Storage::export_history() const {
+    const auto history = study_history();
+    std::string csv = "date,deck,front,grade\n";
+    const auto quote = [&](std::string_view value) {
+        csv += '"';
+        for (const auto c : value) {
+            if (c == '"') csv += '"';
+            csv += c;
+        }
+        csv += '"';
+    };
+    for (const auto& event : history) {
+        csv += date_string(event.day) + ',';
+        quote(event.deck_name);
+        csv += ',';
+        quote(event.front);
+        csv += ',' + std::to_string(static_cast<int>(event.grade)) + '\n';
+    }
+    const auto folder = decks_ / ".stats";
+    ensure_directory(folder);
+    atomic_write(folder / "export.csv", csv);
+    return history.size();
+}
+
 void Storage::edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
                         std::optional<CsvCardFields> replacement) const {
     if (entry.file.parent_path() != decks_) throw std::runtime_error("Deck must be in ~/decks/.");

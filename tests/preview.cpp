@@ -325,7 +325,7 @@ int main(int argc, char** argv) try {
     {
         TempHome stats;
         fs::create_directory(stats.path / "decks");
-        std::ofstream(stats.path / "decks/stats.csv") << "# deckname=Sample deck\nPrompt,Answer\n";
+        std::ofstream(stats.path / "decks/stats.csv") << "# deckname=Sample deck\n\"Prompt, \"\"quoted\"\"\",Answer\n";
         {
             Keyboard keyboard;
             App app(stats.path);
@@ -339,6 +339,13 @@ int main(int argc, char** argv) try {
         check(on_screen("Streak 1   Total reviews 1") && on_screen("100%   Sample deck"), "stats survive reboot");
         check(fs::is_regular_file(stats.path / ".config/flashcardzero/stats.json"), "write stats projection");
         snapshot(captures, "stats");
+        press(reopened, keyboard, SDLK_ESCAPE);
+        press(reopened, keyboard, SDLK_w);
+        check(on_screen("1 review saved"), "confirm the exported history");
+        std::ifstream export_file(stats.path / "decks/.stats/export.csv");
+        const std::string text((std::istreambuf_iterator<char>(export_file)), std::istreambuf_iterator<char>());
+        check(text == "date,deck,front,grade\n" + date_string(today()) +
+                      ",\"Sample deck\",\"Prompt, \"\"quoted\"\"\",4\n", "quote exported fronts correctly");
     }
     {
         TempHome editing;
