@@ -9,7 +9,7 @@ namespace flashcard {
 
 enum class Key {
     none, up, down, left, right, enter, space, back, home, help, settings,
-    info, quit, suspend, end, restore, undo, yes, again, hard, good, easy
+    info, quit, suspend, end, restore, undo, review_due, yes, again, hard, good, easy
 };
 
 class App {
@@ -29,6 +29,11 @@ private:
     void go_back();
     void recover_error();
     void open_deck();
+    void open_all_decks();
+    const Card* next_mixed_card();
+    DeckState review_state() const;
+    int review_budget() const;
+    const Session& review_session() const;
     void show_card(const Card* card);
     void continue_review(const Card* next);
     void review_key(Key key);
@@ -69,6 +74,11 @@ private:
     Page page_ = Page::decks;
     Page error_return_ = Page::decks;
     std::size_t selected_ = 0;
+    std::size_t review_deck_ = 0;
+    bool all_decks_ = false;
+    Session mixed_session_;
+    Session mixed_before_grade_;
+    std::optional<std::size_t> mixed_undo_;
     std::size_t restoring_ = 0;
     int settings_row_ = 0;
     int day_;

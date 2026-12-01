@@ -86,11 +86,14 @@ void App::recover_error() {
         return;
     }
     const auto previous = error_return_;
-    const auto file = selected_ < decks_.size() ? decks_[selected_].file : std::filesystem::path{};
+    const bool studying = previous == Page::review || previous == Page::summary || previous == Page::suspend;
+    const auto deck_index = studying ? review_deck_ : selected_;
+    const auto file = deck_index < decks_.size() ? decks_[deck_index].file : std::filesystem::path{};
     error_return_ = Page::decks;
     refresh_decks();
-    if (page_ != Page::decks || decks_.empty() || decks_[selected_].file != file ||
-        !decks_[selected_].error.empty()) return;
+    const auto deck = std::find_if(decks_.begin(), decks_.end(), [&](const DeckEntry& entry) { return entry.file == file; });
+    if (page_ != Page::decks || deck == decks_.end() || !deck->error.empty()) return;
+    selected_ = static_cast<std::size_t>(deck - decks_.begin());
     if (previous == Page::restore) {
         restoring_ = 0;
         page_ = Page::restore;
@@ -119,7 +122,7 @@ int App::new_remaining(const DeckState* replacement) const {
     const auto inactive = unlisted_introductions_.find(day_);
     if (inactive != unlisted_introductions_.end()) remaining -= inactive->second;
     for (std::size_t i = 0; i < decks_.size() && remaining > 0; ++i) {
-        const auto& state = i == selected_ && replacement ? *replacement : decks_[i].state;
+        const auto& state = i == review_deck_ && replacement ? *replacement : decks_[i].state;
         remaining -= introduced_today(state, day_);
     }
     return std::max(0, remaining);
@@ -133,9 +136,68 @@ void App::open_deck() {
         return;
     }
     day_ = today();
+    all_decks_ = false;
+    review_deck_ = selected_;
     auto& state = entry.state;
     if (state.session.closed) state.session = {};
     show_card(next_card(entry.deck, state, day_, new_remaining()));
+}
+
+void App::open_all_decks() {
+    if (decks_.empty()) return;
+    day_ = today();
+    all_decks_ = true;
+    mixed_session_ = {};
+    mixed_undo_.reset();
+    review_deck_ = selected_;
+    show_card(next_mixed_card());
+}
+
+int App::review_budget() const {
+    if (!all_decks_) return new_remaining();
+    return std::max(0, settings_.daily_limit - introduced_today(decks_[review_deck_].state, day_));
+}
+
+const Session& App::review_session() const {
+    return all_decks_ ? mixed_session_ : decks_[review_deck_].state.session;
+}
+
+DeckState App::review_state() const {
+    auto state = decks_[review_deck_].state;
+    if (all_decks_ && state.session.closed) state.session = {};
+    return state;
+}
+
+const Card* App::next_mixed_card() {
+    if (mixed_session_.done() >= session_limit) return nullptr;
+    const Card* next = nullptr;
+    auto best = std::make_pair(3, 0);
+    auto best_deck = review_deck_;
+    // Rotate the starting deck so equally ranked retries cannot starve another deck.
+    const auto start = mixed_session_.done() ? review_deck_ + 1 : 0;
+    for (std::size_t offset = 0; offset < decks_.size(); ++offset) {
+        const auto index = (start + offset) % decks_.size();
+        const auto& entry = decks_[index];
+        if (!entry.error.empty()) continue;
+        const auto& state = entry.state;
+        const int budget = settings_.daily_limit - introduced_today(state, day_);
+        const auto* card = next_card(entry.deck, state, day_, budget, false);
+        if (!card) continue;
+        const auto saved = state.cards.find(card->id);
+        auto rank = std::make_pair(1, 0);
+        if (saved != state.cards.end() && saved->second.introduced >= 0) {
+            const auto& progress = saved->second;
+            rank = progress.interval == 0 && progress.due_day == day_ ? std::make_pair(2, 0)
+                                                                    : std::make_pair(0, progress.due_day);
+        }
+        if (rank < best) {
+            next = card;
+            best = rank;
+            best_deck = index;
+        }
+    }
+    review_deck_ = best_deck;
+    return next;
 }
 
 void App::show_card(const Card* card) {
@@ -154,21 +216,33 @@ void App::continue_review(const Card* next) {
 }
 
 void App::save_review(DeckState state, bool keep_answer) {
-    auto& entry = decks_[selected_];
-    const auto* next = next_card(entry.deck, state, day_, new_remaining(&state));
-    state.session.closed = next == nullptr;
+    auto& entry = decks_[review_deck_];
+    const auto* next = all_decks_ ? nullptr : next_card(entry.deck, state, day_, new_remaining(&state));
+    state.session.closed = all_decks_ ? state.session.done() >= session_limit : next == nullptr;
     try {
         disk_->save_state(entry.file, state);
         entry.state = std::move(state);
+        if (all_decks_) {
+            if (entry.state.last_grade) {
+                mixed_before_grade_ = mixed_session_;
+                mixed_undo_ = review_deck_;
+                ++mixed_session_.graded;
+                mixed_session_.correct += entry.state.session.correct - entry.state.last_grade->previous_session.correct;
+            } else {
+                ++mixed_session_.suspended;
+                mixed_undo_.reset();
+            }
+        }
         if (keep_answer) review_stage_ = ReviewStage::again_saved;
-        else continue_review(next);
+        else continue_review(all_decks_ ? next_mixed_card() : next);
     } catch (const std::exception& e) {
         error("Save error", e.what());
     }
 }
 
 const Card* App::undo_card() const {
-    const auto& entry = decks_[selected_];
+    if (all_decks_ && !mixed_undo_) return nullptr;
+    const auto& entry = decks_[all_decks_ ? *mixed_undo_ : review_deck_];
     if (!entry.state.last_grade) return nullptr;
     const auto found = std::find_if(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& card) {
         return card.id == entry.state.last_grade->card_id;
@@ -179,20 +253,25 @@ const Card* App::undo_card() const {
 void App::undo_last_grade() {
     const auto* card = undo_card();
     if (!card) return;
-    auto& entry = decks_[selected_];
+    if (all_decks_) review_deck_ = *mixed_undo_;
+    auto& entry = decks_[review_deck_];
     auto state = entry.state;
     const auto previous = state.last_grade->previous_card;
     undo_grade(state);
     day_ = today();
-    const auto remaining = new_remaining(&state);
+    const auto remaining = all_decks_ ? settings_.daily_limit - introduced_today(state, day_) : new_remaining(&state);
     try {
         disk_->save_state(entry.file, state);
         entry.state = std::move(state);
+        if (all_decks_) {
+            mixed_session_ = mixed_before_grade_;
+            mixed_undo_.reset();
+        }
         if ((previous && previous->introduced >= 0) || remaining > 0) {
             show_card(card);
             review_stage_ = ReviewStage::answer;
         } else {
-            show_card(next_card(entry.deck, entry.state, day_, remaining));
+            show_card(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, remaining));
         }
     } catch (const std::exception& e) {
         error("Undo save error", e.what());
@@ -206,9 +285,9 @@ void App::review_key(Key key) {
         page_ = Page::summary;
     } else if (review_stage_ == ReviewStage::again_saved) {
         if (key == Key::space || key == Key::enter) {
-            const auto& entry = decks_[selected_];
+            const auto& entry = decks_[review_deck_];
             day_ = today();
-            continue_review(next_card(entry.deck, entry.state, day_, new_remaining()));
+            continue_review(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, new_remaining()));
         }
     } else if (review_stage_ == ReviewStage::finished) {
         return;
@@ -220,7 +299,7 @@ void App::review_key(Key key) {
             review_stage_ = ReviewStage::answer;
         }
     } else if (key >= Key::again && key <= Key::easy) {
-        auto state = decks_[selected_].state;
+        auto state = review_state();
         day_ = today();
         // A session left on screen at midnight still has its current card.
         record_grade(state, *current_, static_cast<Grade>(1 + static_cast<int>(key) - static_cast<int>(Key::again)), day_);
@@ -312,6 +391,7 @@ void App::key(Key key) {
             if (key == Key::up && selected_ > 0) --selected_;
             else if (key == Key::down && selected_ + 1 < decks_.size()) ++selected_;
             else if (key == Key::enter) open_deck();
+            else if (key == Key::review_due) open_all_decks();
             else if (key == Key::info) page_ = Page::info;
             else if (key == Key::quit) running_ = false;
             else if (key == Key::settings) {
@@ -331,7 +411,7 @@ void App::key(Key key) {
             break;
         case Page::suspend:
             if (key == Key::yes) {
-                auto state = decks_[selected_].state;
+                auto state = review_state();
                 suspend_card(state, *current_);
                 day_ = today();
                 save_review(std::move(state));
@@ -448,15 +528,17 @@ void App::render_list() {
                             240, 32, 70, &lv_font_montserrat_14, muted);
         lv_obj_set_style_text_align(index, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    footer("F/X Move   Enter Open   T Setup   Esc Exit");
+    footer("F/X Move   Enter Open   R Review due");
 }
 
 void App::render_review() {
-    const auto& entry = decks_[selected_];
-    const int done = entry.state.session.done();
+    const auto& entry = decks_[review_deck_];
+    const int done = review_session().done();
     const auto counts = summarize(entry.deck, entry.state, day_);
-    const int remaining = static_cast<int>(counts.due + std::min(counts.fresh, static_cast<std::size_t>(new_remaining())));
-    const int total = entry.state.session.closed ? done : std::min(session_limit, done + std::max(1, remaining));
+    const int remaining = static_cast<int>(counts.due + std::min(counts.fresh, static_cast<std::size_t>(review_budget())));
+    const bool closed = all_decks_ ? done >= session_limit || review_stage_ == ReviewStage::finished
+                                   : entry.state.session.closed;
+    const int total = closed ? done : all_decks_ ? session_limit : std::min(session_limit, done + std::max(1, remaining));
     title(entry.deck.name, std::to_string(done) + " / " + std::to_string(total));
     auto* progress = lv_bar_create(screen_);
     lv_obj_set_pos(progress, 9, 31);
@@ -478,7 +560,7 @@ void App::render_review() {
          study_font_ ? study_font_ : &lv_font_montserrat_20);
     if (finished) footer("Enter Summary   Esc Decks");
     else if (question) footer(std::string(reveal_label(settings_.reveal)) + " Reveal   S Suspend   E Pause");
-    else if (again) footer(entry.state.session.closed ? "Space / Enter Summary" : "Space / Enter Next   E Pause");
+    else if (again) footer(closed ? "Space / Enter Summary" : "Space / Enter Next   E Pause");
     else footer("1 Again    2 Hard    3 Good    4 Easy");
 }
 
@@ -499,7 +581,7 @@ void App::render_help() {
     title("Keyboard help");
     switch (page_) {
         case Page::decks:
-            body("F / X   Move through decks\nEnter  Open    N  Add a deck\n"
+            body("F / X   Move through decks\nEnter Open    R Review due\nN Add a deck\n"
                  "T  Settings    U  Restore cards\nEsc or Q   Return to HOME");
             break;
         case Page::review:
@@ -571,15 +653,26 @@ void App::render() {
             break;
         }
         case Page::summary: {
-            const auto& entry = decks_[selected_];
-            const auto& session = entry.state.session;
-            const auto counts = summarize(entry.deck, entry.state, day_);
+            const auto& session = review_session();
+            int next_day = -1;
+            for (std::size_t i = 0; i < decks_.size(); ++i) {
+                if (!all_decks_ && i != review_deck_) continue;
+                const auto& entry = decks_[i];
+                if (!entry.error.empty()) continue;
+                const auto counts = summarize(entry.deck, entry.state, day_);
+                const auto budget = all_decks_ ? settings_.daily_limit - introduced_today(entry.state, day_)
+                                               : new_remaining();
+                int candidate = counts.next_due;
+                if (counts.fresh) {
+                    const int first = day_ + (budget <= 0 ? 1 : 0);
+                    if (candidate < 0 || first < candidate) candidate = first;
+                }
+                if (candidate >= 0 && (next_day < 0 || candidate < next_day)) next_day = candidate;
+            }
             const auto accuracy = session.graded ? std::to_string(100 * session.correct / session.graded) + "%" : "—";
             std::string due = "No reviews scheduled";
-            if (counts.due || (counts.fresh && new_remaining() > 0)) due = "Today";
-            else if (counts.fresh && (counts.next_due < 0 || day_ + 1 < counts.next_due)) due = date_string(day_ + 1);
-            else if (counts.next_due >= 0) due = date_string(counts.next_due);
-            title(session.closed || !current_ ? "Review summary" : "Session paused");
+            if (next_day >= 0) due = next_day <= day_ ? "Today" : date_string(next_day);
+            title(session.closed || !current_ || review_stage_ == ReviewStage::finished ? "Review summary" : "Session paused");
             auto details = "Cards graded    " + std::to_string(session.graded) + "\nAccuracy         " + accuracy +
                            "\nNext due         " + due;
             if (session.suspended) details += "\nSuspended      " + std::to_string(session.suspended);

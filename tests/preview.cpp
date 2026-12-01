@@ -270,6 +270,32 @@ int main(int argc, char** argv) try {
         check(on_screen("First prompt"), "retry immediately when it is the only card left");
     }
     {
+        TempHome mixed;
+        fs::create_directory(mixed.path / "decks");
+        const auto first = mixed.path / "decks/first.csv";
+        const auto second = mixed.path / "decks/second.csv";
+        std::ofstream(first) << "# deckname=First deck\nFirst question,First answer\n";
+        std::ofstream(second) << "# deckname=Second deck\nSecond question,Second answer\n";
+        {
+            Keyboard keyboard;
+            App app(mixed.path);
+            press(app, keyboard, SDLK_r);
+            check(on_screen("First deck") && on_screen("First question"), "start a mixed-deck session");
+            press(app, keyboard, SDLK_SPACE);
+            press(app, keyboard, SDLK_3);
+            check(on_screen("Second deck") && on_screen("Second question"), "switch deck within one session");
+            press(app, keyboard, SDLK_b);
+            check(on_screen("First answer"), "undo goes back to the deck actually graded");
+            press(app, keyboard, SDLK_3);
+            press(app, keyboard, SDLK_SPACE);
+            press(app, keyboard, SDLK_3);
+            check(on_screen("Cards graded    2"), "mixed summary includes both decks");
+        }
+        Storage disk(mixed.path);
+        check(disk.load_state(first).cards.size() == 1 && disk.load_state(second).cards.size() == 1,
+              "mixed grades use the original per-deck state files");
+    }
+    {
         TempHome multilingual;
         fs::create_directory(multilingual.path / "decks");
         std::ofstream(multilingual.path / "decks/language.csv") << "あ,日本語\n";

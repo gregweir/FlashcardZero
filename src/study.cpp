@@ -202,8 +202,8 @@ int introduced_today(const DeckState& state, int day) {
         [day](const auto& entry) { return entry.second.introduced == day; }));
 }
 
-const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining) {
-    if (state.session.done() >= session_limit) return nullptr;
+const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining, bool respect_session_limit) {
+    if (respect_session_limit && state.session.done() >= session_limit) return nullptr;
     const Card* due = nullptr;
     const Card* fresh = nullptr;
     const Card* retry = nullptr;
