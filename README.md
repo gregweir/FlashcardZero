@@ -16,15 +16,24 @@ On its first launch with an empty `~/decks/` folder, FlashcardZero adds two deck
 - Hear Morse questions at 600 Hz and change the listening speed in Settings.
 - See daily activity, streak and accuracy, and export saved grades as CSV.
 
+## Usability changes in 0.2.1
+
+- The deck list shows how to select a deck and open Help. Help lists actions you can run directly, with the shortcut beside each action.
+- Review all shows how many due and new cards are available before you start.
+- Select Morse Characters and press **P** to go straight to its audio cards.
+- The editor has cursor movement and asks before discarding changes. Review shows the **I** shortcut for editing the current card.
+
 ## Use the keyboard
 
 | Screen | Keys |
 | --- | --- |
-| Deck list | **F/X** to select, **Enter** to review the selected deck, **R** to review across all decks, **G** to filter by tag, **V** for statistics, **W** to export review history, **A** to add a card to the selected deck, **N** to see how to add decks, **T** for settings, **U** to restore suspended cards, **Esc** or **Q** to quit |
-| Tag picker | **F/X** to choose a tag or All cards, **Enter** to review the selected deck, **R** to review across all decks, **Esc** to cancel |
+| Deck list | **F/X** to select, **Enter** to study, **H** for actions and shortcuts, **R** to preview Review all, **P** to listen to Morse when shown, **G** to filter by tag, **V** for statistics, **W** to export history, **A** to add a card, **N** for deck import or reload, **T** for settings, **U** to restore suspended cards, **Esc** or **Q** to quit |
+| Deck actions | **F/X** to select, **Enter** to choose, or press the displayed shortcut. **H** or **Esc** closes the list |
+| Review all preview | **Enter** or **R** to start, **Esc** to go back |
+| Tag picker | **F/X** to choose a tag or All cards, **Enter** to review the selected deck, **R** to preview all decks, **Esc** to cancel |
 | Review | **Space** or **Enter** to reveal by default. **1** Again, **2** Hard, **3** Good, **4** Easy after reveal. After **1**, press **Space** or **Enter** to continue. **B** undoes the last grade. **S**, then **Y**, suspends a card. **P** plays Morse. **I** edits the current card. **D**, then **Y**, deletes its CSV row. **E** opens the summary, and **Esc** goes back to the deck list |
 | Summary | **B** undoes the last grade, **E** or **I** edits the current card when available, **Enter** returns to decks, and **Esc** goes back one screen |
-| Card editor | Type directly with the built-in keyboard. **Enter** advances through the fields and saves from the last field. **Backspace** erases text. **Esc** goes back or cancels |
+| Card editor | Type directly with the built-in keyboard. **Fn+Z/C** moves the cursor (Left/Right on the desktop). **Backspace** erases the character before it. **Enter** advances through the fields and saves from Tags. **Esc** goes back a field or cancels from Front. If there are changes, **Y** discards them and **Esc** keeps editing |
 | Delete confirmation | **Y** deletes the CSV row, **Esc** cancels |
 | Statistics | **F/X** scroll the deck accuracy list, **Esc** returns to decks |
 | Export confirmation | **Enter** or **Esc** returns to decks |
@@ -88,7 +97,7 @@ This is an SM-2-style scheduler with four grades and whole-day intervals. Dates 
 
 Ease stays between 1.30 and 3.50. Hard, Good and Easy add at least one day to the previous interval up to the 36,500-day ceiling. The app reviews due cards first, then eligible new cards, then today's Again cards in the order they were graded.
 
-Set the daily new-card limit to 3, 5, 10 or 20 in Settings. When you open one deck with **Enter**, the limit is shared across decks. When you start all-deck review with **R**, the configured limit applies separately to each deck. A card uses one new-card slot on its first grade, even if you choose Again or move its CSV aside afterward. On the deck list, each deck's new count includes all its unseen cards.
+Set the daily new-card limit to 3, 5, 10 or 20 in Settings. When you open one deck with **Enter**, the limit is shared across decks. The deck list shows how many new cards are ready in the selected deck and how many shared slots remain. **R** opens **Review all**, where the configured limit applies separately to each deck. The preview shows how many due and new cards are available in its scope. A card uses one new-card slot on its first grade, even if you choose Again or move its CSV aside afterward. Each deck row shows its total unseen cards.
 
 Use **G** to choose a tag from your decks, then press **Enter** for the highlighted deck or **R** for all decks. Only cards with the selected tag come up. A session allows up to 20 grades or suspensions. Reopen a single deck to resume a paused session. Reopening all-deck review builds another mixed session from the schedules and grades already saved. Mixed sessions have their own action count, so they leave a paused single-deck session's counters in place. Accuracy is the percentage of grades other than Again. Suspended cards stay out of review until restored.
 
@@ -134,7 +143,7 @@ cmake --build build/arm64 --parallel
 cpack --config build/arm64/CPackConfig.cmake -B dist
 ```
 
-Install `dist/flashcardzero_0.2.0-1_arm64.deb` on the Zero, open FlashcardZero from HOME and run the [physical test checklist](docs/DEVICE-TESTS.md). The [desktop-to-device workflow](https://www.tartanleaf.com/cardputer-zero-app-development/) explains what to check at each stage.
+Install `dist/flashcardzero_0.2.1-1_arm64.deb` on the Zero, open FlashcardZero from HOME and run the [physical test checklist](docs/DEVICE-TESTS.md). The [desktop-to-device workflow](https://www.tartanleaf.com/cardputer-zero-app-development/) explains what to check at each stage.
 
 The root `app-builder.json` supplies AppBuilder's discovery and Store metadata. Use the CMake package above or the package artifact from this repository's Actions workflow for installation and Store review. The upstream generic AppBuilder workflow can compile through the SCons entry point, but its legacy generic package adds a system service and uses the upstream maintainer.
 

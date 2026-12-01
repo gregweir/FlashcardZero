@@ -8,9 +8,9 @@ Record the model (C154, C154-V1 or C155 Lite), OS image, build commit and packag
 - [ ] Copy the same revision's ARM64 package over SSH and install it on the Zero.
 
   ```sh
-  scp dist/flashcardzero_0.2.0-1_arm64.deb zero:/tmp/
+  scp dist/flashcardzero_0.2.1-1_arm64.deb zero:/tmp/
   ssh zero
-  sudo apt install /tmp/flashcardzero_0.2.0-1_arm64.deb
+  sudo apt install /tmp/flashcardzero_0.2.1-1_arm64.deb
   dpkg-query -W flashcardzero
   ```
 
@@ -47,18 +47,20 @@ Record the model (C154, C154-V1 or C155 Lite), OS image, build commit and packag
 
 ## All-deck review and tags
 
+- [ ] Open the app without using the README. Follow the on-screen **F/X** cue to select a deck and **H** to open actions. Select Settings or Study stats using only **F/X** and **Enter**, then use **Esc** to return.
 - [ ] On a fresh test profile, load two decks with at least four cards each. Give some cards in both decks the same tag, give one card a tag found only in the second deck, and leave some rows untagged. Set the daily limit to 3.
-- [ ] Press **G**. Check that tags from both decks are available and that **F/X** moves between them. Choose the shared tag with **Enter** and verify all cards come from the highlighted deck and have that tag. Open the tag picker again and try the tag found only in the other deck, then press **R** and verify the matching card is available. Check that **Esc** cancels the picker and that All cards includes untagged rows.
-- [ ] In a clean profile with the same two decks, press **R** without a tag filter. Verify both decks contribute cards and each can use up to three new-card slots. Confirm saved grades remain after returning to the deck list and reopening all-deck review. With enough eligible cards, confirm the summary opens after 20 grades or suspensions. Check separately that **Enter** still uses the shared daily limit across single-deck sessions.
+- [ ] Press **G**. Check that tags from both decks are available and that **F/X** moves between them. Choose the shared tag with **Enter** and verify all cards come from the highlighted deck and have that tag. Open the tag picker again and try the tag found only in the other deck, then press **R** and check the preview count. Press **Enter** to study. Check that **Esc** returns from the preview to the tag picker, and that All cards includes untagged rows.
+- [ ] In a clean profile with the same two decks, press **R** without a tag filter. Check that **Review all** shows separate due and new counts before you press **Enter**. Verify both decks contribute cards and each can use up to three new-card slots. Confirm saved grades remain after returning to the deck list and reopening all-deck review. With enough eligible cards, confirm the summary opens after 20 grades or suspensions. Check separately that **Enter** from the deck list still uses the shared daily limit across single-deck sessions.
 
 ## Edit cards on the Zero
 
 - [ ] Highlight a test deck and press **A**. Type a front containing a comma and a back containing double quotes. Use **Backspace** to correct a character, **Enter** to advance to tags, then **Enter** on the final field to save. Verify the new row is quoted correctly in the CSV and the new card appears after reopening the app.
-- [ ] Press **I** in review and change a card's text. Check that saving changes the same source row. Open the editor again, change a field and back out with **Esc** until you return to review, then verify the CSV still has the previously saved text. Press **E** to open the summary and **E** again to open the editor for the current card.
+- [ ] Press the visible **I Edit** shortcut in review. Use **Fn+Z/C** to move into the middle of a field, fix a typo and save. Check that the same CSV row changed. Edit it again and press **Esc** from Front. Check that **Esc** at the confirmation keeps your draft, then use **Y** to discard it. Verify the CSV still has the previously saved text. Press **E** to open the summary and **E** again to edit the current card.
 - [ ] Open the editor from a generated reverse card and verify the fields are shown in the original CSV order. Press **D** in review, cancel with **Esc**, then repeat and confirm with **Y**. Verify that the row and its generated reverse disappear while surrounding rows and comments remain. Try deleting the last row of a separate test deck and verify that the app remains usable.
 
 ## Morse audio, statistics and CSV export
 
+- [ ] Select Morse Characters from the deck list. Check that **P Listen to Morse** is visible and starts one of the eight audio cards directly.
 - [ ] Open a test CSV with `# type=morse` and cards with fronts `A`, `CQ` and `73`. Check that the built-in speaker plays the Morse on each question at the default 15 effective words per minute and that **P** replays it. Confirm **Space** or **Enter** still reveals the answer according to Settings. Change Morse speed and verify the timing changes. Repeat with a `morse=1` row in an otherwise unmarked deck and check that its unmarked cards stay silent.
 - [ ] From the deck list, open **V** on a fresh profile. Grade one card **Good** and another **Again**, then check that today's activity increases by two, the streak includes today and the deck's accuracy is 50%. Use **B** to undo the Again grade in review and confirm that the statistics reflect one grade and 100% accuracy. Reopen the app and confirm the results persist in `~/.config/flashcardzero/stats.json`. When upgrading a test profile with older progress, verify that its schedule survives and activity begins with grades made in this release.
 - [ ] Press **W** from the deck list and check the success message and `~/decks/.stats/export.csv`. Verify the `date,deck,front,grade` header, the saved grade and the absence of the undone grade. Grade another card with a comma or double quote in its front text, export again and verify the CSV opens correctly and replaces the prior export.

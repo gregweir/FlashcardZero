@@ -179,7 +179,7 @@ public:
         }
         for (const auto& event : pending) {
             if (!event.text.empty()) app.text_input(event.text);
-            else app.key(event.key);
+            else if (!event.letter_navigation || !app.accepts_text()) app.key(event.key);
             if (!app.running()) return;
         }
         if (app.accepts_text() != static_cast<bool>(SDL_IsTextInputActive())) {
@@ -212,13 +212,17 @@ private:
     struct Event {
         Key key;
         std::string text;
+        bool letter_navigation = false;
     };
 
     static int filter(void* context, SDL_Event* sdl) {
         auto& input = *static_cast<Input*>(context);
         std::lock_guard<std::mutex> lock(input.mutex_);
         if (sdl->type == SDL_KEYDOWN || sdl->type == SDL_KEYUP) {
-            if (sdl->type == SDL_KEYDOWN && !sdl->key.repeat) input.events_.push_back({desktop_key(sdl->key.keysym.sym), {}});
+            if (sdl->type == SDL_KEYDOWN && !sdl->key.repeat) {
+                const auto code = sdl->key.keysym.sym;
+                input.events_.push_back({desktop_key(code), {}, code == SDLK_z || code == SDLK_c});
+            }
             return 0;
         }
         if (sdl->type == SDL_TEXTINPUT) {

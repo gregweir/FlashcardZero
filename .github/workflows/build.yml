@@ -36,15 +36,15 @@ jobs:
       - name: Package and verify
         run: |
           cpack --config build/arm64/CPackConfig.cmake -B dist
-          package=dist/flashcardzero_0.2.0-1_arm64.deb
+          package=dist/flashcardzero_0.2.1-1_arm64.deb
           test "$(dpkg-deb -f "$package" Architecture)" = arm64
-          test "$(dpkg-deb -f "$package" Version)" = 0.2.0-1
+          test "$(dpkg-deb -f "$package" Version)" = 0.2.1-1
           dpkg-deb -c "$package"
-          (cd dist && sha256sum flashcardzero_0.2.0-1_arm64.deb > SHA256SUMS)
+          (cd dist && sha256sum flashcardzero_0.2.1-1_arm64.deb > SHA256SUMS)
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: flashcardzero_0.2.0-1_arm64
+          name: flashcardzero_0.2.1-1_arm64
           path: |
-            dist/flashcardzero_0.2.0-1_arm64.deb
+            dist/flashcardzero_0.2.1-1_arm64.deb
             dist/SHA256SUMS
           if-no-files-found: error

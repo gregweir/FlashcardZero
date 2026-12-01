@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.22)
-project(flashcardzero VERSION 0.2.0 LANGUAGES C CXX ASM)
+project(flashcardzero VERSION 0.2.1 LANGUAGES C CXX ASM)
 
 option(USE_DESKTOP "Build the SDL2 desktop preview" ON)
 set(APP_FRAMEBUFFER_DEVICE "/dev/fb0" CACHE STRING "Linux framebuffer")

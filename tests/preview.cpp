@@ -132,13 +132,28 @@ int main(int argc, char** argv) try {
     {
         Keyboard keyboard;
         App app(home.path);
-        check(on_screen("0 due / 20 new / 20 total"), "show starter deck counts");
-        check(on_screen("10 new today / 10 slots left"), "show the shared daily limit on the deck list");
-        snapshot(captures, "decks");
+        check(on_screen("0 due / 20 unseen / 20 total"), "separate unseen cards from available cards");
+        check(on_screen("10 new here / 10 shared slots"), "identify the shared allowance on the deck list");
+        check(on_screen("F/X Select") && on_screen("H Help"), "show how to move and find help");
+        press(app, keyboard, SDLK_h);
+        check(on_screen("Deck actions") && on_screen("Review all"), "help gives a list of available actions");
+        snapshot(captures, "deck-actions");
+        press(app, keyboard, SDLK_x);
+        press(app, keyboard, SDLK_RETURN);
+        check(on_screen("Review all") && on_screen("0 due / 20 new available"), "start review-all from the menu");
+        snapshot(captures, "review-all");
+        press(app, keyboard, SDLK_ESCAPE);
+        check(on_screen("H Help"), "cancel the preview before studying");
         press(app, keyboard, SDLK_x);
         check(on_screen("2/2"), "plain X selects the next deck");
+        check(on_screen("P Listen to Morse"), "expose the tone exercise on the selected deck");
+        snapshot(captures, "decks");
+        press(app, keyboard, SDLK_p);
+        check(on_screen("MORSE QUESTION"), "listen action starts audio practice directly");
+        press(app, keyboard, SDLK_ESCAPE);
         press(app, keyboard, SDLK_RETURN);
         check(on_screen("QUESTION"), "open selected deck");
+        check(on_screen("I Edit"), "editing has a visible review shortcut");
         press(app, keyboard, SDLK_3);
         check(on_screen("QUESTION"), "grading requires a reveal");
         press(app, keyboard, SDLK_SPACE);
@@ -151,7 +166,7 @@ int main(int argc, char** argv) try {
         check(on_screen("Cards graded    10") && on_screen("100%"), "complete today's ten new cards");
         snapshot(captures, "summary");
         press(app, keyboard, SDLK_RETURN);
-        check(on_screen("0 new today / 0 slots left"), "show when the daily limit is reached");
+        check(on_screen("0 new here / 0 shared slots"), "show when the daily limit is reached");
         press(app, keyboard, SDLK_f);
         check(on_screen("1/2"), "plain F selects the previous deck");
         fs::rename(home.path / "decks/morse_characters.csv", home.path / "morse_characters.csv");
@@ -239,7 +254,7 @@ int main(int argc, char** argv) try {
         {
             Keyboard keyboard;
             App reopened(undo.path);
-            check(on_screen("0 new today / 9 slots left"), "first grade consumes a slot");
+            check(on_screen("0 new here / 9 shared slots"), "first grade consumes a slot");
             press(reopened, keyboard, SDLK_RETURN);
             press(reopened, keyboard, SDLK_b);
             check(on_screen("Test answer") && on_screen("0 / 1"), "undo on reopening restores the card for grading");
@@ -251,7 +266,7 @@ int main(int argc, char** argv) try {
             press(reopened, keyboard, SDLK_ESCAPE);
             check(on_screen("Test answer"), "Esc from paused summary resumes the review");
             press(reopened, keyboard, SDLK_ESCAPE);
-            check(on_screen("1 new today / 10 slots left"), "undo releases the daily slot");
+            check(on_screen("1 new here / 10 shared slots"), "undo releases the daily slot");
             press(reopened, keyboard, SDLK_ESCAPE);
             check(!reopened.running(), "leave the app from the deck list");
         }
@@ -284,14 +299,25 @@ int main(int argc, char** argv) try {
         const auto second = mixed.path / "decks/second.csv";
         std::ofstream(first) << "# deckname=First deck\nFirst question,First answer,one\n";
         std::ofstream(second) << "# deckname=Second deck\nSecond question,Second answer,two\n";
+        std::ofstream(mixed.path / "decks/zzz-empty.csv") << "# deckname=Empty deck\n";
         {
             Keyboard keyboard;
             App app(mixed.path);
+            press(app, keyboard, SDLK_x);
+            press(app, keyboard, SDLK_x);
+            check(on_screen("0 new here / 10 shared slots"), "available new cards follow the highlighted deck");
+            press(app, keyboard, SDLK_f);
+            press(app, keyboard, SDLK_f);
             press(app, keyboard, SDLK_g);
             check(on_screen("All cards") && on_screen("one") && on_screen("two"), "tag picker shows the union");
             press(app, keyboard, SDLK_x);
             press(app, keyboard, SDLK_x);
             press(app, keyboard, SDLK_r);
+            check(on_screen("0 due / 1 new available") && on_screen("Tag: two"), "preview the selected tag only");
+            press(app, keyboard, SDLK_ESCAPE);
+            check(on_screen("Choose a review tag"), "back from the preview returns to the tag picker");
+            press(app, keyboard, SDLK_r);
+            press(app, keyboard, SDLK_RETURN);
             check(on_screen("Second question") && !on_screen("First question"), "scope an all-deck review by tag");
             press(app, keyboard, SDLK_ESCAPE);
             press(app, keyboard, SDLK_g);
@@ -303,6 +329,8 @@ int main(int argc, char** argv) try {
             Keyboard keyboard;
             App app(mixed.path);
             press(app, keyboard, SDLK_r);
+            check(on_screen("0 due / 2 new available"), "preview both decks");
+            press(app, keyboard, SDLK_RETURN);
             check(on_screen("First deck") && on_screen("First question"), "start a mixed-deck session");
             press(app, keyboard, SDLK_SPACE);
             press(app, keyboard, SDLK_3);
@@ -343,6 +371,8 @@ int main(int argc, char** argv) try {
             Keyboard keyboard;
             App app(budget.path);
             press(app, keyboard, SDLK_r);
+            check(on_screen("1 due / 6 new available"), "show due and new cards under separate deck allowances");
+            press(app, keyboard, SDLK_RETURN);
             check(on_screen("Due prompt"), "scheduled reviews come before new cards in other decks");
             for (int i = 0; i < 7; ++i) {
                 press(app, keyboard, SDLK_SPACE);
@@ -426,6 +456,30 @@ int main(int argc, char** argv) try {
         App app(editing.path);
         press(app, keyboard, SDLK_a);
         check(on_screen("Add card") && on_screen("Front"), "open add from deck list");
+        type_text(app, keyboard, "Aé");
+        press(app, keyboard, SDLK_LEFT);
+        type_text(app, keyboard, "d");
+        check(on_screen("Ad|é"), "insert without splitting a UTF-8 character");
+        press(app, keyboard, SDLK_c);
+        type_text(app, keyboard, "c");
+        check(on_screen("Adc|é"), "typing c does not move the cursor");
+        press(app, keyboard, SDLK_RIGHT);
+        check(on_screen("Adcé|"), "right moves past a whole UTF-8 character");
+        press(app, keyboard, SDLK_BACKSPACE);
+        check(on_screen("Adc|"), "backspace erases the whole character before the cursor");
+        type_text(app, keyboard, "é");
+        press(app, keyboard, SDLK_LEFT);
+        press(app, keyboard, SDLK_ESCAPE);
+        check(on_screen("Discard changes?"), "leaving a changed editor asks before discarding");
+        press(app, keyboard, SDLK_ESCAPE);
+        check(on_screen("Adc|é"), "back from confirmation preserves the draft");
+        press(app, keyboard, SDLK_ESCAPE);
+        press(app, keyboard, SDLK_y);
+        check(on_screen("FlashcardZero") && on_screen("1 total"), "discard does not save the draft");
+        press(app, keyboard, SDLK_a);
+        press(app, keyboard, SDLK_ESCAPE);
+        check(on_screen("H Help"), "leave an untouched editor without a discard prompt");
+        press(app, keyboard, SDLK_a);
         type_text(app, keyboard, "Added, front");
         snapshot(captures, "editor");
         press(app, keyboard, SDLK_RETURN);

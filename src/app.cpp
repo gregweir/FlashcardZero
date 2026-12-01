@@ -27,6 +27,18 @@ const char* reveal_label(Reveal reveal) {
     }
 }
 
+constexpr std::string_view tone_tag = "tone";
+
+bool has_tone_cards(const DeckEntry& entry) {
+    return entry.error.empty() && std::any_of(entry.deck.cards.begin(), entry.deck.cards.end(), [](const Card& card) {
+        return card.morse && has_tag(card, tone_tag);
+    });
+}
+
+bool utf8_tail(char byte) {
+    return (static_cast<unsigned char>(byte) & 0xc0) == 0x80;
+}
+
 } // namespace
 
 App::App(const std::filesystem::path& home) : screen_(lv_screen_active()), home_(home), day_(today()) {
@@ -108,6 +120,7 @@ void App::recover_error() {
 void App::go_back() {
     switch (page_) {
         case Page::decks: running_ = false; break;
+        case Page::all_preview: page_ = preview_return_; break;
         case Page::summary: page_ = current_ ? Page::review : Page::decks; break;
         case Page::suspend: page_ = Page::review; break;
         case Page::error: recover_error(); break;
@@ -118,12 +131,20 @@ void App::go_back() {
         case Page::tag_picker:
         case Page::stats:
         case Page::exported:
+        case Page::deck_help:
             page_ = Page::decks;
             break;
         case Page::editor:
-            if (editor_step_) --editor_step_;
-            else page_ = editor_return_;
+            if (editor_step_) {
+                --editor_step_;
+                editor_cursor_ = editor_fields_[editor_step_].size();
+            } else {
+                page_ = editor_fields_ == original_fields_ ? editor_return_ : Page::discard_edit;
+            }
             editor_message_.clear();
+            break;
+        case Page::discard_edit:
+            page_ = Page::editor;
             break;
         case Page::delete_card:
             page_ = Page::review;
@@ -177,8 +198,15 @@ void App::tag_key(Key key) {
     else if (key == Key::enter || key == Key::review_due) {
         review_tag_ = tags_[tag_index_];
         if (key == Key::enter) open_deck();
-        else open_all_decks();
+        else preview_all_decks();
     }
+}
+
+void App::preview_all_decks() {
+    if (decks_.empty()) return;
+    day_ = today();
+    preview_return_ = page_;
+    page_ = Page::all_preview;
 }
 
 void App::open_all_decks() {
@@ -397,7 +425,8 @@ void App::text_input(std::string_view input) {
     if (!accepts_text() || input.find_first_of("\r\n") != std::string_view::npos || !valid_utf8(input)) return;
     auto& field = editor_fields_[editor_step_];
     if (field.size() + input.size() > 4096) return;
-    field += input;
+    field.insert(editor_cursor_, input);
+    editor_cursor_ += input.size();
     editor_message_.clear();
     render();
 }
@@ -416,16 +445,26 @@ void App::begin_edit(bool append) {
         editor_fields_ = {current_->reversed ? current_->back : current_->front,
                           current_->reversed ? current_->front : current_->back, current_->source_tags};
     }
+    original_fields_ = editor_fields_;
+    editor_cursor_ = editor_fields_[0].size();
     page_ = Page::editor;
 }
 
 void App::editor_key(Key key) {
-    if (key == Key::erase_text) {
-        auto& field = editor_fields_[editor_step_];
-        if (!field.empty()) {
-            auto start = field.size() - 1;
-            while (start && (static_cast<unsigned char>(field[start]) & 0xc0) == 0x80) --start;
-            field.erase(start);
+    auto& field = editor_fields_[editor_step_];
+    if (key == Key::left || key == Key::erase_text) {
+        if (editor_cursor_ != 0) {
+            auto start = editor_cursor_ - 1;
+            while (start != 0 && utf8_tail(field[start])) --start;
+            if (key == Key::erase_text) field.erase(start, editor_cursor_ - start);
+            editor_cursor_ = start;
+        }
+        editor_message_.clear();
+    } else if (key == Key::right) {
+        if (editor_cursor_ < field.size()) {
+            do {
+                ++editor_cursor_;
+            } while (editor_cursor_ < field.size() && utf8_tail(field[editor_cursor_]));
         }
         editor_message_.clear();
     } else if (key == Key::enter) {
@@ -433,6 +472,7 @@ void App::editor_key(Key key) {
             save_edit(false);
         } else if (editor_fields_[editor_step_].find_first_not_of(" \t") != std::string::npos) {
             ++editor_step_;
+            editor_cursor_ = editor_fields_[editor_step_].size();
             editor_message_.clear();
         } else {
             editor_message_ = "Enter text for this side.";
@@ -510,6 +550,111 @@ void App::restore_key(Key key) {
     }
 }
 
+std::vector<App::DeckAction> App::deck_actions() const {
+    std::vector<DeckAction> actions;
+    if (!decks_.empty()) {
+        actions = {{Key::enter, "Study selected deck", "Enter"},
+                   {Key::review_due, "Review all", "R"},
+                   {Key::tags, "Choose a tag", "G"}};
+        const auto& entry = decks_[selected_];
+        if (has_tone_cards(entry)) actions.push_back({Key::play_morse, "Listen to Morse", "P"});
+        if (entry.error.empty()) actions.push_back({Key::add_card, "Add a card to this deck", "A"});
+    }
+    actions.push_back({Key::info, "Import or reload decks", "N"});
+    actions.push_back({Key::settings, "Settings", "T"});
+    if (disk_) {
+        actions.push_back({Key::stats, "Study stats", "V"});
+        actions.push_back({Key::export_history, "Export study history", "W"});
+    }
+    if (!decks_.empty() && decks_[selected_].error.empty()) {
+        actions.push_back({Key::restore, "Restore suspended cards", "U"});
+    }
+    return actions;
+}
+
+void App::deck_help_key(Key key) {
+    const auto actions = deck_actions();
+    if (key == Key::up && action_index_ > 0) {
+        --action_index_;
+    } else if (key == Key::down && action_index_ + 1 < actions.size()) {
+        ++action_index_;
+    } else if (key == Key::enter || std::any_of(actions.begin(), actions.end(),
+                                                [&](const auto& action) { return action.key == key; })) {
+        page_ = Page::decks;
+        deck_key(key == Key::enter ? actions[action_index_].key : key);
+    }
+}
+
+void App::deck_key(Key key) {
+    switch (key) {
+        case Key::up:
+            if (selected_ > 0) --selected_;
+            break;
+        case Key::down:
+            if (selected_ + 1 < decks_.size()) ++selected_;
+            break;
+        case Key::enter:
+            review_tag_.clear();
+            open_deck();
+            break;
+        case Key::review_due:
+            review_tag_.clear();
+            preview_all_decks();
+            break;
+        case Key::play_morse:
+            if (!decks_.empty() && has_tone_cards(decks_[selected_])) {
+                review_tag_ = tone_tag;
+                open_deck();
+            }
+            break;
+        case Key::tags:
+            open_tags();
+            break;
+        case Key::stats:
+            if (disk_) {
+                refresh_stats();
+                day_ = today();
+                page_ = Page::stats;
+            }
+            break;
+        case Key::add_card:
+            begin_edit(true);
+            break;
+        case Key::export_history:
+            if (disk_) {
+                try {
+                    export_count_ = disk_->export_history();
+                    page_ = Page::exported;
+                } catch (const std::exception& e) {
+                    error("Export error", e.what());
+                }
+            }
+            break;
+        case Key::info:
+            page_ = Page::info;
+            break;
+        case Key::quit:
+            running_ = false;
+            break;
+        case Key::settings:
+            if (!settings_error_.empty()) error("Settings", settings_error_);
+            else if (disk_) {
+                pending_ = settings_;
+                settings_row_ = 0;
+                page_ = Page::settings;
+            }
+            break;
+        case Key::restore:
+            if (!decks_.empty() && decks_[selected_].error.empty()) {
+                restoring_ = 0;
+                page_ = Page::restore;
+            }
+            break;
+        default:
+            break;
+    }
+}
+
 void App::key(Key key) {
     if (key == Key::none) return;
     if (key == Key::home) {
@@ -522,7 +667,14 @@ void App::key(Key key) {
         return;
     }
     if (key == Key::help) {
-        help_ = !help_;
+        if (page_ == Page::decks) {
+            action_index_ = 0;
+            page_ = Page::deck_help;
+        } else if (page_ == Page::deck_help) {
+            page_ = Page::decks;
+        } else {
+            help_ = !help_;
+        }
         render();
         return;
     }
@@ -548,41 +700,13 @@ void App::key(Key key) {
 
     switch (page_) {
         case Page::decks:
-            if (key == Key::up && selected_ > 0) --selected_;
-            else if (key == Key::down && selected_ + 1 < decks_.size()) ++selected_;
-            else if (key == Key::enter || key == Key::review_due) {
-                review_tag_.clear();
-                if (key == Key::enter) open_deck();
-                else open_all_decks();
-            }
-            else if (key == Key::tags) open_tags();
-            else if (key == Key::stats) {
-                refresh_stats();
-                day_ = today();
-                page_ = Page::stats;
-            }
-            else if (key == Key::add_card) begin_edit(true);
-            else if (key == Key::export_history && disk_) {
-                try {
-                    export_count_ = disk_->export_history();
-                    page_ = Page::exported;
-                } catch (const std::exception& e) {
-                    error("Export error", e.what());
-                }
-            }
-            else if (key == Key::info) page_ = Page::info;
-            else if (key == Key::quit) running_ = false;
-            else if (key == Key::settings) {
-                if (!settings_error_.empty()) error("Settings", settings_error_);
-                else {
-                    pending_ = settings_;
-                    settings_row_ = 0;
-                    page_ = Page::settings;
-                }
-            } else if (key == Key::restore && !decks_.empty() && decks_[selected_].error.empty()) {
-                restoring_ = 0;
-                page_ = Page::restore;
-            }
+            deck_key(key);
+            break;
+        case Page::deck_help:
+            deck_help_key(key);
+            break;
+        case Page::all_preview:
+            if (key == Key::enter || key == Key::review_due) open_all_decks();
             break;
         case Page::review:
             review_key(key);
@@ -610,6 +734,9 @@ void App::key(Key key) {
             if (key == Key::enter) page_ = Page::decks;
             break;
         case Page::editor:
+            break;
+        case Page::discard_edit:
+            if (key == Key::yes) page_ = editor_return_;
             break;
         case Page::delete_card:
             if (key == Key::yes) save_edit(true);
@@ -667,7 +794,7 @@ void App::footer(const std::string& text_line) {
     label(screen_, text_line, 10, 150, 302, &lv_font_montserrat_14, muted);
 }
 
-void App::body(const std::string& content, int y, const lv_font_t* font) {
+lv_obj_t* App::body(const std::string& content, int y, const lv_font_t* font) {
     scroll_ = panel(8, y, 304, 142 - y, surface);
     lv_obj_add_flag(scroll_, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(scroll_, LV_DIR_VER);
@@ -680,6 +807,7 @@ void App::body(const std::string& content, int y, const lv_font_t* font) {
     if (!font) font = text_font_ ? text_font_ : &lv_font_montserrat_16;
     auto* content_label = label(scroll_, content, 10, 6, 280, font, text);
     lv_obj_set_style_text_line_space(content_label, 3, 0);
+    return content_label;
 }
 
 void App::render_list() {
@@ -688,12 +816,12 @@ void App::render_list() {
     const int slots = new_remaining();
     const auto budget = static_cast<std::size_t>(slots);
     std::size_t available = 0;
-    for (const auto& entry : decks_) {
-        if (available == budget) break;
-        if (entry.error.empty()) available += std::min(budget - available, summarize(entry.deck, entry.state, day_).fresh);
+    if (!decks_.empty()) {
+        const auto& entry = decks_[selected_];
+        if (entry.error.empty()) available = std::min(budget, summarize(entry.deck, entry.state, day_).fresh);
     }
-    label(screen_, std::to_string(available) + " new today / " + std::to_string(slots) +
-                       (slots == 1 ? " slot left" : " slots left"), 10, 32, 230, &lv_font_montserrat_14, muted);
+    label(screen_, std::to_string(available) + " new here / " + std::to_string(slots) +
+                       (slots == 1 ? " shared slot" : " shared slots"), 10, 32, 230, &lv_font_montserrat_14, muted);
     if (decks_.empty()) {
         body("No decks in ~/decks/.\nPress N for help adding a CSV.", 53);
     } else {
@@ -705,13 +833,18 @@ void App::render_list() {
                 lv_obj_set_style_border_color(row, lv_color_hex(accent), 0);
                 lv_obj_set_style_border_width(row, 1, 0);
             }
-            auto* name = label(row, entry.deck.name, 9, 3, 282,
+            const bool listen = i == selected_ && has_tone_cards(entry);
+            auto* name = label(row, entry.deck.name, 9, 3, listen ? 150 : 282,
                                text_font_ ? text_font_ : &lv_font_montserrat_16, i == selected_ ? accent : text);
             lv_obj_set_height(name, 19);
             lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+            if (listen) {
+                auto* action = label(row, "P Listen to Morse", 156, 4, 135, &lv_font_montserrat_14, accent);
+                lv_obj_set_style_text_align(action, LV_TEXT_ALIGN_RIGHT, 0);
+            }
             const auto counts = summarize(entry.deck, entry.state, day_);
             const auto summary = entry.error.empty()
-                ? std::to_string(counts.due) + " due / " + std::to_string(counts.fresh) + " new / " +
+                ? std::to_string(counts.due) + " due / " + std::to_string(counts.fresh) + " unseen / " +
                     std::to_string(entry.deck.cards.size()) + " total"
                 : "Open to see deck error";
             label(row, summary, 9, 22, 282, &lv_font_montserrat_14, entry.error.empty() ? muted : danger);
@@ -720,7 +853,38 @@ void App::render_list() {
                             240, 32, 70, &lv_font_montserrat_14, muted);
         lv_obj_set_style_text_align(index, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    footer("Enter Open   R Due   G Tags   V Stats");
+    footer("F/X Select   Enter Study   H Help");
+}
+
+void App::render_deck_help() {
+    const auto actions = deck_actions();
+    title("Deck actions", std::to_string(action_index_ + 1) + "/" + std::to_string(actions.size()));
+    const auto first = (action_index_ / 4) * 4;
+    for (std::size_t i = first; i < std::min(first + 4, actions.size()); ++i) {
+        const bool active = i == action_index_;
+        auto* row = panel(8, 36 + 26 * (i - first), 304, 24, active ? selection : surface);
+        label(row, actions[i].name, 8, 3, 229, &lv_font_montserrat_14, active ? accent : text);
+        auto* shortcut = label(row, actions[i].shortcut, 240, 3, 55, &lv_font_montserrat_14, muted);
+        lv_obj_set_style_text_align(shortcut, LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    footer("F/X Select   Enter Choose   Esc Back");
+}
+
+void App::render_all_preview() {
+    title("Review all");
+    std::size_t due = 0;
+    std::size_t fresh = 0;
+    for (const auto& entry : decks_) {
+        if (!entry.error.empty()) continue;
+        const auto counts = summarize(entry.deck, entry.state, day_, review_tag_);
+        const int allowance = std::max(0, settings_.daily_limit - introduced_today(entry.state, day_));
+        due += counts.due;
+        fresh += std::min(counts.fresh, static_cast<std::size_t>(allowance));
+    }
+    body(std::to_string(due) + " due / " + std::to_string(fresh) + " new available\n" +
+         (review_tag_.empty() ? std::string("All tags") : "Tag: " + review_tag_) +
+         "\nNew-card limit applies per deck.\nUp to " + std::to_string(session_limit) + " actions per session.");
+    footer("Enter or R Start   Esc Back");
 }
 
 void App::render_review() {
@@ -745,10 +909,9 @@ void App::render_review() {
     const char* heading = question ? (current_->morse ? "MORSE QUESTION" : "QUESTION")
                                    : again ? "Again saved" : finished ? "Session complete" : "ANSWER";
     label(screen_, heading, 12, 44, 175, &lv_font_montserrat_14, accent);
-    if (undo_card()) {
-        auto* undo = label(screen_, "B Undo grade", 188, 44, 120, &lv_font_montserrat_14, muted);
-        lv_obj_set_style_text_align(undo, LV_TEXT_ALIGN_RIGHT, 0);
-    }
+    auto* actions = label(screen_, undo_card() ? "I Edit   B Undo" : "I Edit", 175, 44, 133,
+                          &lv_font_montserrat_14, muted);
+    lv_obj_set_style_text_align(actions, LV_TEXT_ALIGN_RIGHT, 0);
     if (question && current_->morse) {
         body(morse_error_.empty() ? "Listen to the Morse tones.\nP plays them again."
                                   : morse_error_ + "\n" + current_->front, 64);
@@ -838,25 +1001,33 @@ void App::render_stats() {
 void App::render_editor() {
     constexpr const char* fields[] = {"Front", "Back", "Tags"};
     title(editing_row_ ? "Edit card" : "Add card");
-    label(screen_, std::string(fields[editor_step_]) + "   " + std::to_string(editor_step_ + 1) + " / 3",
-          10, 37, 300, &lv_font_montserrat_14, accent);
+    const std::string field_name = editor_step_ == 2 ? "Tags (optional)" : fields[editor_step_];
+    label(screen_, field_name + "   " + std::to_string(editor_step_ + 1) + " / 3",
+          10, 37, 163, &lv_font_montserrat_14, accent);
+    auto* keys = label(screen_, "Fn+Z/C Cursor", 172, 37, 138, &lv_font_montserrat_14, muted);
+    lv_obj_set_style_text_align(keys, LV_TEXT_ALIGN_RIGHT, 0);
     const auto hint = editing_row_ ? "Changed text starts a fresh schedule." : "Separate tags with semicolons.";
     label(screen_, editor_message_.empty() ? hint : editor_message_, 10, 57, 300, &lv_font_montserrat_14,
           editor_message_.empty() ? muted : danger);
-    body(editor_fields_[editor_step_] + "|", editor_message_.empty() ? 80 : 97);
+    auto preview = editor_fields_[editor_step_];
+    preview.insert(editor_cursor_, 1, '|');
+    const auto index = std::count_if(preview.begin(), preview.begin() + editor_cursor_, [](char byte) {
+        return !utf8_tail(byte);
+    });
+    auto* content = body(preview, editor_message_.empty() ? 80 : 97);
     lv_obj_update_layout(scroll_);
-    lv_obj_scroll_to_y(scroll_, lv_obj_get_scroll_bottom(scroll_), LV_ANIM_OFF);
-    footer(editor_step_ == 2 ? "Enter Save   Backspace Erase   Esc Back"
-                             : "Enter Next   Backspace Erase   Esc Back");
+    lv_point_t position{};
+    lv_label_get_letter_pos(content, static_cast<std::uint32_t>(index), &position);
+    const int line_height = lv_font_get_line_height(lv_obj_get_style_text_font(content, LV_PART_MAIN));
+    lv_obj_scroll_to_y(scroll_, std::max(0, position.y + line_height + 8 - lv_obj_get_height(scroll_)), LV_ANIM_OFF);
+    if (editor_step_ == 2) footer("Enter Save   Backspace Erase   Esc Back");
+    else footer(editor_step_ == 0 ? "Enter Next   Backsp Erase   Esc Cancel"
+                                  : "Enter Next   Backspace Erase   Esc Back");
 }
 
 void App::render_help() {
     title("Keyboard help");
     switch (page_) {
-        case Page::decks:
-            body("F / X   Move through decks\nEnter Open    R Review due\nN Add a deck\n"
-                 "G Tags    T Settings    V Stats\nW Export    A Add card\nU Restore    Esc or Q Exit");
-            break;
         case Page::review:
             body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
                  "1 Again  2 Hard  3 Good  4 Easy\nSpace / Enter   Continue after Again\n"
@@ -891,6 +1062,12 @@ void App::render() {
         case Page::decks:
             render_list();
             break;
+        case Page::deck_help:
+            render_deck_help();
+            break;
+        case Page::all_preview:
+            render_all_preview();
+            break;
         case Page::review:
             render_review();
             break;
@@ -911,6 +1088,11 @@ void App::render() {
             break;
         case Page::editor:
             render_editor();
+            break;
+        case Page::discard_edit:
+            title("Discard changes?");
+            body("Your draft has changes.\nPress Esc to keep editing.");
+            footer("Y Discard   Esc Keep editing");
             break;
         case Page::delete_card:
             title("Delete card row?");
