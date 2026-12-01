@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "assets.hpp"
+#include "stats_chart.hpp"
 
 #include <algorithm>
 #include <array>
@@ -69,6 +70,7 @@ void App::refresh_decks() {
             settings_error_ = e.what();
         }
         page_ = Page::decks;
+        refresh_stats();
     } catch (const std::exception& e) {
         error("Storage", e.what());
     }
@@ -114,6 +116,7 @@ void App::go_back() {
         case Page::info:
         case Page::restore:
         case Page::tag_picker:
+        case Page::stats:
             page_ = Page::decks;
             break;
     }
@@ -247,6 +250,7 @@ void App::save_review(DeckState state, bool keep_answer) {
     try {
         disk_->save_state(entry.file, state);
         entry.state = std::move(state);
+        if (entry.state.last_grade) refresh_stats();
         if (all_decks_) {
             if (entry.state.last_grade) {
                 mixed_before_grade_ = mixed_session_;
@@ -288,6 +292,7 @@ void App::undo_last_grade() {
     try {
         disk_->save_state(entry.file, state);
         entry.state = std::move(state);
+        refresh_stats();
         if (all_decks_) {
             mixed_session_ = mixed_before_grade_;
             mixed_undo_.reset();
@@ -327,7 +332,11 @@ void App::review_key(Key key) {
         auto state = review_state();
         day_ = today();
         // A session left on screen at midnight still has its current card.
-        record_grade(state, *current_, static_cast<Grade>(1 + static_cast<int>(key) - static_cast<int>(Key::again)), day_);
+        const auto grade = static_cast<Grade>(1 + static_cast<int>(key) - static_cast<int>(Key::again));
+        record_grade(state, *current_, grade, day_);
+        const auto& entry = decks_[review_deck_];
+        state.history.push_back({day_, entry.file.filename().string(), entry.deck.name, current_->front, grade,
+                                 state.review_sequence});
         save_review(std::move(state), key == Key::again);
     }
 }
@@ -421,6 +430,11 @@ void App::key(Key key) {
                 else open_all_decks();
             }
             else if (key == Key::tags) open_tags();
+            else if (key == Key::stats) {
+                refresh_stats();
+                day_ = today();
+                page_ = Page::stats;
+            }
             else if (key == Key::info) page_ = Page::info;
             else if (key == Key::quit) running_ = false;
             else if (key == Key::settings) {
@@ -454,6 +468,8 @@ void App::key(Key key) {
             break;
         case Page::tag_picker:
             tag_key(key);
+            break;
+        case Page::stats:
             break;
         case Page::info:
         case Page::error:
@@ -560,7 +576,7 @@ void App::render_list() {
                             240, 32, 70, &lv_font_montserrat_14, muted);
         lv_obj_set_style_text_align(index, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    footer("Enter Open   R Review due   G Tags");
+    footer("Enter Open   R Due   G Tags   V Stats");
 }
 
 void App::render_review() {
@@ -622,12 +638,56 @@ void App::render_tags() {
     footer("F/X Select   Enter This deck   R All decks");
 }
 
+void App::refresh_stats() {
+    try {
+        activity_ = summarize_history(disk_->study_history());
+        disk_->save_stats(activity_);
+        stats_error_.clear();
+    } catch (const std::exception& e) {
+        stats_error_ = e.what();
+    }
+}
+
+void App::render_stats() {
+    title("Study stats");
+    std::array<int, 30> days{};
+    std::map<std::string, DeckActivity> recent;
+    int total = 0;
+    for (const auto& [date, entries] : activity_) {
+        const int day_offset = date - (day_ - 29);
+        for (const auto& [id, deck] : entries) {
+            total += deck.total();
+            if (day_offset < 0 || day_offset >= 30) continue;
+            days[day_offset] += deck.total();
+            auto& aggregate = recent[id];
+            aggregate.name = deck.name;
+            for (std::size_t i = 0; i < deck.grades.size(); ++i) aggregate.grades[i] += deck.grades[i];
+        }
+    }
+    int streak = 0;
+    int cursor = activity_.count(day_) ? day_ : day_ - 1;
+    while (activity_.count(cursor--)) ++streak;
+    label(screen_, "Streak " + std::to_string(streak) + "   Total reviews " + std::to_string(total),
+          10, 33, 300, &lv_font_montserrat_14, text);
+    draw_stats_chart(screen_, days, 8, 55, 304, 44);
+    label(screen_, "Last 30 days · deck accuracy", 10, 101, 300, &lv_font_montserrat_14, muted);
+    std::string rows = stats_error_.empty() ? "" : "Stats save failed\n";
+    for (const auto& [id, deck] : recent) {
+        const int correct = deck.total() - deck.grades[0];
+        rows += std::to_string(100LL * correct / deck.total()) + "%   " + deck.name + '\n';
+    }
+    if (rows.empty()) rows = "No reviews in the last 30 days";
+    else rows.pop_back();
+    body(rows, 119);
+    footer("F/X Scroll decks   Esc Back");
+}
+
 void App::render_help() {
     title("Keyboard help");
     switch (page_) {
         case Page::decks:
             body("F / X   Move through decks\nEnter Open    R Review due\nN Add a deck\n"
-                 "G Tags    T Settings    U Restore\nEsc or Q   Return to HOME");
+                 "G Tags    T Settings    V Stats\nU Restore    Esc or Q Exit");
             break;
         case Page::review:
             body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
@@ -667,6 +727,9 @@ void App::render() {
             break;
         case Page::tag_picker:
             render_tags();
+            break;
+        case Page::stats:
+            render_stats();
             break;
         case Page::info:
             title("Add a deck");

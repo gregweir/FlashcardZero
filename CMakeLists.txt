@@ -53,7 +53,7 @@ add_library(study STATIC src/study.cpp src/storage.cpp "${CMAKE_CURRENT_BINARY_D
 target_include_directories(study PUBLIC src)
 target_link_libraries(study PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(study_view STATIC src/app.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S")
+add_library(study_view STATIC src/app.cpp src/stats_chart.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S")
 target_link_libraries(study_view PUBLIC study lvgl)
 
 add_executable(flashcardzero src/main.cpp src/keyboard.cpp)

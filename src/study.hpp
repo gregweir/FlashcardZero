@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -49,11 +50,32 @@ struct GradeUndo {
     Session previous_session;
 };
 
+enum class Grade { again = 1, hard, good, easy };
+
+struct ReviewEvent {
+    int day;
+    std::string deck_file;
+    std::string deck_name;
+    std::string front;
+    Grade grade;
+    std::uint64_t sequence;
+};
+
+struct DeckActivity {
+    std::string name;
+    std::array<int, 4> grades{};
+
+    int total() const;
+};
+
+using StudyActivity = std::map<int, std::map<std::string, DeckActivity>>;
+
 struct DeckState {
     std::map<std::string, CardState> cards;
     Session session;
     std::uint64_t review_sequence = 0;
     std::optional<GradeUndo> last_grade;
+    std::vector<ReviewEvent> history;
 };
 
 struct Counts {
@@ -62,8 +84,6 @@ struct Counts {
     std::size_t suspended = 0;
     int next_due = -1;
 };
-
-enum class Grade { again = 1, hard, good, easy };
 
 bool valid_utf8(std::string_view text);
 Deck parse_deck(std::string_view filename, std::string_view csv);
@@ -78,5 +98,6 @@ const Card* next_card(const Deck& deck, const DeckState& state, int day, int new
 void record_grade(DeckState& state, const Card& card, Grade grade, int day);
 void undo_grade(DeckState& state);
 void suspend_card(DeckState& state, const Card& card);
+StudyActivity summarize_history(const std::vector<ReviewEvent>& history);
 
 } // namespace flashcard

@@ -14,6 +14,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <system_error>
+#include <tuple>
 #include <unistd.h>
 
 namespace flashcard {
@@ -293,6 +294,17 @@ DeckState read_state(const fs::path& path, const fs::path& relative) {
             state.cards.emplace(card.key(), read_card(card.value(), state.review_sequence));
         }
         if (const auto record = json.find("last_grade"); record != json.end()) state.last_grade = read_undo(*record, state);
+        if (const auto history = json.find("history"); history != json.end()) {
+            if (!history->is_array()) throw std::runtime_error("Invalid review history.");
+            std::uint64_t last_sequence = 0;
+            for (const auto& value : *history) {
+                last_sequence = saved_integer(value.at("sequence"), last_sequence + 1, state.review_sequence);
+                state.history.push_back({parse_date(value.at("date").get<std::string>()),
+                    value.at("deck_file").get<std::string>(), value.at("deck").get<std::string>(),
+                    value.at("front").get<std::string>(), static_cast<Grade>(saved_integer(value.at("grade"), 1, 4)),
+                    last_sequence});
+            }
+        }
         return state;
     } catch (const std::exception&) {
         throw std::runtime_error("Progress file is unreadable. Check ~/decks/.state/" + relative.string() + ".");
@@ -348,11 +360,54 @@ void Storage::save_state(const fs::path& deck, const DeckState& state) const {
                               {"previous_card", undo.previous_card ? card_json(*undo.previous_card) : Json(nullptr)},
                               {"previous_session", session_json(undo.previous_session)}};
     }
+    if (!state.history.empty()) {
+        auto& history = json["history"] = Json::array();
+        for (const auto& event : state.history) {
+            history.push_back({{"date", date_string(event.day)}, {"deck_file", event.deck_file},
+                               {"deck", event.deck_name}, {"front", event.front},
+                               {"grade", static_cast<int>(event.grade)}, {"sequence", event.sequence}});
+        }
+    }
     auto text = json.dump(2) + '\n';
     if (text.size() > max_state_bytes) throw std::runtime_error("Progress file is too large to save.");
     const auto path = state_ / state_filename(deck);
     if (path.parent_path() != state_) ensure_directory(path.parent_path());
     atomic_write(path, text);
+}
+
+std::vector<ReviewEvent> Storage::study_history() const {
+    std::vector<ReviewEvent> history;
+    for (const auto& folder : {state_, state_ / ".variants"}) {
+        if (!fs::is_directory(fs::symlink_status(folder))) continue;
+        for (const auto& entry : fs::directory_iterator(folder)) {
+            const auto relative = entry.path().lexically_relative(state_);
+            if (relative.extension() != ".json" || !fs::is_regular_file(entry.symlink_status())) continue;
+            DeckState state;
+            try {
+                state = read_state(entry.path(), relative);
+            } catch (const std::exception&) {
+                continue; // A malformed deck history should not hide the other decks.
+            }
+            for (auto& event : state.history) history.push_back(std::move(event));
+        }
+    }
+    std::stable_sort(history.begin(), history.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.day, a.deck_file, a.sequence) < std::tie(b.day, b.deck_file, b.sequence);
+    });
+    return history;
+}
+
+void Storage::save_stats(const StudyActivity& activity) const {
+    Json days = Json::object();
+    for (const auto& [day, entries] : activity) {
+        auto& decks = days[date_string(day)] = Json::object();
+        for (const auto& [file, deck] : entries) {
+            decks[file] = {{"deck", deck.name}, {"again", deck.grades[0]}, {"hard", deck.grades[1]},
+                           {"good", deck.grades[2]}, {"easy", deck.grades[3]}};
+        }
+    }
+    const Json stats = {{"version", 1}, {"days", std::move(days)}};
+    atomic_write(config_ / "stats.json", stats.dump(2) + '\n');
 }
 
 Settings Storage::load_settings() const {

@@ -34,6 +34,8 @@ public:
     void save_state(const std::filesystem::path& deck, const DeckState& state) const;
     Settings load_settings() const;
     void save_settings(const Settings& settings) const;
+    std::vector<ReviewEvent> study_history() const;
+    void save_stats(const StudyActivity& activity) const;
 
 private:
     std::filesystem::path decks_;

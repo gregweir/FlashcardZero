@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 
@@ -283,11 +284,26 @@ void record_grade(DeckState& state, const Card& card, Grade grade, int day) {
 
 void undo_grade(DeckState& state) {
     if (!state.last_grade) return;
+    if (!state.history.empty() && state.history.back().sequence == state.review_sequence) state.history.pop_back();
     const auto& undo = *state.last_grade;
     if (undo.previous_card) state.cards.insert_or_assign(undo.card_id, *undo.previous_card);
     else state.cards.erase(undo.card_id);
     state.session = undo.previous_session;
     state.last_grade.reset();
+}
+
+int DeckActivity::total() const {
+    return std::accumulate(grades.begin(), grades.end(), 0);
+}
+
+StudyActivity summarize_history(const std::vector<ReviewEvent>& history) {
+    StudyActivity result;
+    for (const auto& event : history) {
+        auto& deck = result[event.day][event.deck_file];
+        deck.name = event.deck_name;
+        ++deck.grades.at(static_cast<std::size_t>(event.grade) - 1);
+    }
+    return result;
 }
 
 void suspend_card(DeckState& state, const Card& card) {

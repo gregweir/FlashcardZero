@@ -309,6 +309,27 @@ int main(int argc, char** argv) try {
         Storage disk(mixed.path);
         check(disk.load_state(first).cards.size() == 1 && disk.load_state(second).cards.size() == 1,
               "mixed grades use the original per-deck state files");
+        const auto history = disk.study_history();
+        check(history.size() == 2 && history[0].deck_name == "First deck" &&
+              history[1].deck_name == "Second deck", "history keeps both grades and removes an undone grade");
+    }
+    {
+        TempHome stats;
+        fs::create_directory(stats.path / "decks");
+        std::ofstream(stats.path / "decks/stats.csv") << "# deckname=Sample deck\nPrompt,Answer\n";
+        {
+            Keyboard keyboard;
+            App app(stats.path);
+            press(app, keyboard, SDLK_RETURN);
+            press(app, keyboard, SDLK_SPACE);
+            press(app, keyboard, SDLK_4);
+        }
+        Keyboard keyboard;
+        App reopened(stats.path);
+        press(reopened, keyboard, SDLK_v);
+        check(on_screen("Streak 1   Total reviews 1") && on_screen("100%   Sample deck"), "stats survive reboot");
+        check(fs::is_regular_file(stats.path / ".config/flashcardzero/stats.json"), "write stats projection");
+        snapshot(captures, "stats");
     }
     {
         TempHome multilingual;
