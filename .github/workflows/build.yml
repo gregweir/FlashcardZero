@@ -11,7 +11,7 @@ jobs:
   desktop:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Install SDL2
         run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
       - name: Configure
@@ -24,7 +24,7 @@ jobs:
   arm64:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Install ARM64 cross compiler
         run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu dpkg-dev
       - name: Configure for Cardputer Zero
@@ -41,7 +41,7 @@ jobs:
           test "$(dpkg-deb -f "$package" Version)" = 0.1.0-1
           dpkg-deb -c "$package"
           (cd dist && sha256sum flashcardzero_0.1.0-1_arm64.deb > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: flashcardzero_0.1.0-1_arm64
           path: |
