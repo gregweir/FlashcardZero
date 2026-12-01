@@ -39,7 +39,6 @@ private:
     void open_tags();
     void tag_key(Key key);
     const Card* next_mixed_card();
-    DeckState review_state() const;
     int review_budget() const;
     const Session& review_session() const;
     void show_card(const Card* card);

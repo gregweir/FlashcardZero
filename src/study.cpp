@@ -296,7 +296,7 @@ void undo_grade(DeckState& state) {
     const auto& undo = *state.last_grade;
     if (undo.previous_card) state.cards.insert_or_assign(undo.card_id, *undo.previous_card);
     else state.cards.erase(undo.card_id);
-    state.session = undo.previous_session;
+    if (undo.standalone_session) state.session = undo.previous_session;
     state.last_grade.reset();
 }
 

@@ -265,11 +265,13 @@ Json card_json(const CardState& card) {
 std::optional<GradeUndo> read_undo(const Json& value, const DeckState& state) {
     try {
         GradeUndo undo{value.at("card_id").get<std::string>(), {}, read_session(value.at("previous_session"))};
+        undo.standalone_session = value.value("standalone_session", true);
         const auto card = state.cards.find(undo.card_id);
         if (card == state.cards.end() || state.review_sequence == 0 ||
-            card->second.last_review != state.review_sequence || undo.previous_session.closed ||
+            card->second.last_review != state.review_sequence) return std::nullopt;
+        if (undo.standalone_session && (undo.previous_session.closed ||
             undo.previous_session.graded + 1 != state.session.graded ||
-            undo.previous_session.suspended != state.session.suspended) return std::nullopt;
+            undo.previous_session.suspended != state.session.suspended)) return std::nullopt;
         const auto& previous = value.at("previous_card");
         if (!previous.is_null()) undo.previous_card = read_card(previous, state.review_sequence - 1);
         return undo;
@@ -359,7 +361,8 @@ void Storage::save_state(const fs::path& deck, const DeckState& state) const {
         const auto& undo = *state.last_grade;
         json["last_grade"] = {{"card_id", undo.card_id},
                               {"previous_card", undo.previous_card ? card_json(*undo.previous_card) : Json(nullptr)},
-                              {"previous_session", session_json(undo.previous_session)}};
+                              {"previous_session", session_json(undo.previous_session)},
+                              {"standalone_session", undo.standalone_session}};
     }
     if (!state.history.empty()) {
         auto& history = json["history"] = Json::array();
@@ -383,12 +386,7 @@ std::vector<ReviewEvent> Storage::study_history() const {
         for (const auto& entry : fs::directory_iterator(folder)) {
             const auto relative = entry.path().lexically_relative(state_);
             if (relative.extension() != ".json" || !fs::is_regular_file(entry.symlink_status())) continue;
-            DeckState state;
-            try {
-                state = read_state(entry.path(), relative);
-            } catch (const std::exception&) {
-                continue; // A malformed deck history should not hide the other decks.
-            }
+            auto state = read_state(entry.path(), relative);
             for (auto& event : state.history) history.push_back(std::move(event));
         }
     }
@@ -440,6 +438,16 @@ void Storage::edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
     if (entry.file.parent_path() != decks_) throw std::runtime_error("Deck must be in ~/decks/.");
     const auto current = read_file(entry.file, max_deck_bytes);
     if (!current || *current != entry.csv) throw std::runtime_error("Deck changed on disk. Reload it before editing.");
+    if (replacement) {
+        const auto original = std::find_if(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& card) {
+            return row && *row == card.source_line && !card.reversed;
+        });
+        const bool changed = original == entry.deck.cards.end() ||
+            original->front != replacement->front || original->back != replacement->back;
+        if (changed && std::any_of(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& card) {
+            return (!row || *row != card.source_line) && card.front == replacement->front && card.back == replacement->back;
+        })) throw std::runtime_error("That question and answer already exist.");
+    }
     auto text = rewrite_csv_card(*current, row, replacement);
     if (text.size() > max_deck_bytes) throw std::runtime_error("Deck is too large.");
     auto deck = parse_deck(entry.file.filename().string(), text, true);
@@ -465,11 +473,14 @@ void Storage::edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
             }
         }
     }
-    if (reset) {
-        save_state(entry.file, state);
-        entry.state = std::move(state);
+    if (reset) save_state(entry.file, state);
+    try {
+        atomic_write(entry.file, text);
+    } catch (...) {
+        if (reset && read_file(entry.file, max_deck_bytes) == current) save_state(entry.file, entry.state);
+        throw;
     }
-    atomic_write(entry.file, text);
+    if (reset) entry.state = std::move(state);
     entry.csv = std::move(text);
     entry.deck = std::move(deck);
 }

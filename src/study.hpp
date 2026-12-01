@@ -52,6 +52,7 @@ struct GradeUndo {
     std::string card_id;
     std::optional<CardState> previous_card;
     Session previous_session;
+    bool standalone_session = true;
 };
 
 enum class Grade { again = 1, hard, good, easy };

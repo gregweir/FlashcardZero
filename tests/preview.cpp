@@ -143,7 +143,6 @@ int main(int argc, char** argv) try {
         check(on_screen("QUESTION"), "grading requires a reveal");
         press(app, keyboard, SDLK_SPACE);
         check(on_screen("A (Alfa)"), "reveal the Morse answer");
-        snapshot(captures, "review");
         press(app, keyboard, SDLK_3);
         for (int i = 0; i < 9; ++i) {
             press(app, keyboard, SDLK_RETURN);
@@ -318,9 +317,43 @@ int main(int argc, char** argv) try {
         Storage disk(mixed.path);
         check(disk.load_state(first).cards.size() == 1 && disk.load_state(second).cards.size() == 1,
               "mixed grades use the original per-deck state files");
+        check(disk.load_state(first).session.done() == 0 && disk.load_state(second).session.done() == 0,
+              "mixed grades leave standalone session counters alone");
         const auto history = disk.study_history();
         check(history.size() == 2 && history[0].deck_name == "First deck" &&
               history[1].deck_name == "Second deck", "history keeps both grades and removes an undone grade");
+    }
+    {
+        TempHome budget;
+        const auto a = budget.path / "decks/alpha.csv";
+        const auto b = budget.path / "decks/beta.csv";
+        {
+            Storage disk(budget.path);
+            disk.save_settings({3, Reveal::both});
+            for (const auto& file : {a, b}) {
+                std::ofstream(file) << "A,Answer A\nB,Answer B\nC,Answer C\nD,Answer D\n";
+            }
+            std::ofstream(b, std::ios::app) << "Due prompt,Due answer\n";
+            DeckState state;
+            const auto due = parse_deck("beta.csv", "Due prompt,Due answer");
+            record_grade(state, due.cards.front(), Grade::good, today() - 1);
+            disk.save_state(b, state);
+        }
+        {
+            Keyboard keyboard;
+            App app(budget.path);
+            press(app, keyboard, SDLK_r);
+            check(on_screen("Due prompt"), "scheduled reviews come before new cards in other decks");
+            for (int i = 0; i < 7; ++i) {
+                press(app, keyboard, SDLK_SPACE);
+                press(app, keyboard, SDLK_3);
+            }
+            check(on_screen("Cards graded    7"), "mixed review respects the separate budgets");
+        }
+        Storage disk(budget.path);
+        check(introduced_today(disk.load_state(a), today()) == 3 &&
+              introduced_today(disk.load_state(b), today()) == 3, "each deck uses at most three new slots");
+        check(disk.load_state(b).session.graded == 1, "a paused standalone session keeps its original action count");
     }
     {
         TempHome stats;
@@ -333,12 +366,12 @@ int main(int argc, char** argv) try {
             press(app, keyboard, SDLK_SPACE);
             press(app, keyboard, SDLK_4);
         }
+        std::ofstream(stats.path / ".config/flashcardzero/stats.json") << "{";
         Keyboard keyboard;
         App reopened(stats.path);
         press(reopened, keyboard, SDLK_v);
-        check(on_screen("Streak 1   Total reviews 1") && on_screen("100%   Sample deck"), "stats survive reboot");
+        check(on_screen("Streak 1   Total reviews 1") && on_screen("100%   Sample deck"), "rebuild stats from saved grades");
         check(fs::is_regular_file(stats.path / ".config/flashcardzero/stats.json"), "write stats projection");
-        snapshot(captures, "stats");
         press(reopened, keyboard, SDLK_ESCAPE);
         press(reopened, keyboard, SDLK_w);
         check(on_screen("1 review saved"), "confirm the exported history");
@@ -346,6 +379,43 @@ int main(int argc, char** argv) try {
         const std::string text((std::istreambuf_iterator<char>(export_file)), std::istreambuf_iterator<char>());
         check(text == "date,deck,front,grade\n" + date_string(today()) +
                       ",\"Sample deck\",\"Prompt, \"\"quoted\"\"\",4\n", "quote exported fronts correctly");
+        const auto state_file = stats.path / "decks/.state/stats.json";
+        std::ifstream progress(state_file);
+        std::string broken((std::istreambuf_iterator<char>(progress)), std::istreambuf_iterator<char>());
+        const auto grade = broken.find("\"grade\": 4");
+        check(grade != std::string::npos, "test history contains grade");
+        broken[grade + 9] = '5';
+        std::ofstream(state_file) << broken;
+        press(reopened, keyboard, SDLK_ESCAPE);
+        press(reopened, keyboard, SDLK_w);
+        check(on_screen("Export error"), "reject a partial export when a history file is damaged");
+        std::ifstream previous(stats.path / "decks/.stats/export.csv");
+        check(std::string((std::istreambuf_iterator<char>(previous)), std::istreambuf_iterator<char>()) == text,
+              "preserve previous export on error");
+    }
+    if (captures) {
+        TempHome samples;
+        {
+            Storage disk(samples.path);
+            const auto day = today();
+            const auto seed = [&](const std::string& name, const std::string& file, int offset) {
+                DeckState state;
+                for (int i = 29; i >= 0; --i) {
+                    const int grades = i % (4 + offset) == 3 ? 0 : (i * (offset + 3) % 7) + offset;
+                    for (int j = 0; j < grades; ++j) {
+                        state.history.push_back({day - i, file, name, "Example", j % 5 == 4 ? Grade::again : Grade::good,
+                                                 ++state.review_sequence});
+                    }
+                }
+                disk.save_state(samples.path / "decks" / file, state);
+            };
+            seed("Morse Characters", "morse.csv", 2);
+            seed("Master your Cardputer", "basics.csv", 1);
+        }
+        Keyboard keyboard;
+        App app(samples.path);
+        press(app, keyboard, SDLK_v);
+        snapshot(captures, "stats");
     }
     {
         TempHome editing;
@@ -396,6 +466,7 @@ int main(int argc, char** argv) try {
         press(app, keyboard, SDLK_RETURN);
         app.update();
         check(on_screen("MORSE QUESTION") && on_screen("Listen to the Morse tones"), "Morse prompts play on entry");
+        snapshot(captures, "review");
         press(app, keyboard, SDLK_p);
         press(app, keyboard, SDLK_SPACE);
         check(on_screen("Letter Echo"), "Morse reveal uses the normal key");

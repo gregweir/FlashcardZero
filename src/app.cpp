@@ -200,12 +200,6 @@ const Session& App::review_session() const {
     return all_decks_ ? mixed_session_ : decks_[review_deck_].state.session;
 }
 
-DeckState App::review_state() const {
-    auto state = decks_[review_deck_].state;
-    if (all_decks_ && state.session.closed) state.session = {};
-    return state;
-}
-
 const Card* App::next_mixed_card() {
     if (mixed_session_.done() >= session_limit) return nullptr;
     const Card* next = nullptr;
@@ -279,7 +273,16 @@ void App::continue_review(const Card* next) {
 void App::save_review(DeckState state, bool keep_answer) {
     auto& entry = decks_[review_deck_];
     const auto* next = all_decks_ ? nullptr : next_card(entry.deck, state, day_, new_remaining(&state), true, review_tag_);
-    state.session.closed = all_decks_ ? state.session.done() >= session_limit : next == nullptr;
+    int mixed_correct = 0;
+    if (all_decks_) {
+        if (state.last_grade) {
+            mixed_correct = state.session.correct - state.last_grade->previous_session.correct;
+            state.last_grade->standalone_session = false;
+        }
+        state.session = entry.state.session;
+    } else {
+        state.session.closed = next == nullptr;
+    }
     try {
         disk_->save_state(entry.file, state);
         entry.state = std::move(state);
@@ -289,7 +292,7 @@ void App::save_review(DeckState state, bool keep_answer) {
                 mixed_before_grade_ = mixed_session_;
                 mixed_undo_ = review_deck_;
                 ++mixed_session_.graded;
-                mixed_session_.correct += entry.state.session.correct - entry.state.last_grade->previous_session.correct;
+                mixed_session_.correct += mixed_correct;
             } else {
                 ++mixed_session_.suspended;
                 mixed_undo_.reset();
@@ -374,7 +377,7 @@ void App::review_key(Key key) {
             morse_audio_.stop();
         }
     } else if (key >= Key::again && key <= Key::easy) {
-        auto state = review_state();
+        auto state = decks_[review_deck_].state;
         day_ = today();
         // A session left on screen at midnight still has its current card.
         const auto grade = static_cast<Grade>(1 + static_cast<int>(key) - static_cast<int>(Key::again));
@@ -586,7 +589,7 @@ void App::key(Key key) {
             break;
         case Page::suspend:
             if (key == Key::yes) {
-                auto state = review_state();
+                auto state = decks_[review_deck_].state;
                 suspend_card(state, *current_);
                 day_ = today();
                 save_review(std::move(state));
@@ -819,7 +822,7 @@ void App::render_stats() {
     label(screen_, "Streak " + std::to_string(streak) + "   Total reviews " + std::to_string(total),
           10, 33, 300, &lv_font_montserrat_14, text);
     draw_stats_chart(screen_, days, 8, 55, 304, 44);
-    label(screen_, "Last 30 days · deck accuracy", 10, 101, 300, &lv_font_montserrat_14, muted);
+    label(screen_, "Deck accuracy, last 30 days", 10, 101, 300, &lv_font_montserrat_14, muted);
     std::string rows = stats_error_.empty() ? "" : "Stats save failed\n";
     for (const auto& [id, deck] : recent) {
         const int correct = deck.total() - deck.grades[0];
@@ -828,6 +831,7 @@ void App::render_stats() {
     if (rows.empty()) rows = "No reviews in the last 30 days";
     else rows.pop_back();
     body(rows, 119);
+    lv_obj_set_style_pad_bottom(scroll_, 1, 0);
     footer("F/X Scroll decks   Esc Back");
 }
 
@@ -861,6 +865,9 @@ void App::render_help() {
         case Page::settings:
             body("F / X   Select a setting\nZ / C   Change its value\n"
                  "Enter   Save\nEsc   Cancel");
+            break;
+        case Page::summary:
+            body("Enter   Return to decks\nE / I   Edit the current card\nB   Undo the last grade\nEsc   Go back");
             break;
         default:
             body("F / X   Scroll text\nEsc   Close this help");
