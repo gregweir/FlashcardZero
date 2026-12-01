@@ -274,8 +274,23 @@ int main(int argc, char** argv) try {
         fs::create_directory(mixed.path / "decks");
         const auto first = mixed.path / "decks/first.csv";
         const auto second = mixed.path / "decks/second.csv";
-        std::ofstream(first) << "# deckname=First deck\nFirst question,First answer\n";
-        std::ofstream(second) << "# deckname=Second deck\nSecond question,Second answer\n";
+        std::ofstream(first) << "# deckname=First deck\nFirst question,First answer,one\n";
+        std::ofstream(second) << "# deckname=Second deck\nSecond question,Second answer,two\n";
+        {
+            Keyboard keyboard;
+            App app(mixed.path);
+            press(app, keyboard, SDLK_g);
+            check(on_screen("All cards") && on_screen("one") && on_screen("two"), "tag picker shows the union");
+            press(app, keyboard, SDLK_x);
+            press(app, keyboard, SDLK_x);
+            press(app, keyboard, SDLK_r);
+            check(on_screen("Second question") && !on_screen("First question"), "scope an all-deck review by tag");
+            press(app, keyboard, SDLK_ESCAPE);
+            press(app, keyboard, SDLK_g);
+            press(app, keyboard, SDLK_x);
+            press(app, keyboard, SDLK_RETURN);
+            check(on_screen("First question"), "scope a single-deck review by tag");
+        }
         {
             Keyboard keyboard;
             App app(mixed.path);

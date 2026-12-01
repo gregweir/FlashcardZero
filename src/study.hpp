@@ -17,6 +17,7 @@ struct Card {
     std::string front;
     std::string back;
     std::string id;
+    std::vector<std::string> tags;
 };
 
 struct Deck {
@@ -69,10 +70,11 @@ Deck parse_deck(std::string_view filename, std::string_view csv);
 int today();
 std::string date_string(int day);
 int parse_date(const std::string& date);
-Counts summarize(const Deck& deck, const DeckState& state, int day);
+bool has_tag(const Card& card, std::string_view tag);
+Counts summarize(const Deck& deck, const DeckState& state, int day, std::string_view tag = {});
 int introduced_today(const DeckState& state, int day);
 const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining,
-                      bool respect_session_limit = true);
+                      bool respect_session_limit = true, std::string_view tag = {});
 void record_grade(DeckState& state, const Card& card, Grade grade, int day);
 void undo_grade(DeckState& state);
 void suspend_card(DeckState& state, const Card& card);

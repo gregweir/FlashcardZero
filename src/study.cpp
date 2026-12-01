@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <ctime>
 #include <optional>
-#include <set>
 #include <stdexcept>
 
 namespace flashcard {
@@ -98,11 +97,17 @@ Deck parse_deck(std::string_view filename, std::string_view csv) {
     Deck deck{std::string(filename.substr(0, filename.find_last_of('.'))), {}};
     bool reversed = false;
     bool in_header = true;
-    std::set<std::string> seen;
-    const auto add = [&](const std::string& front, const std::string& back) {
+    std::map<std::string, std::size_t> seen;
+    const auto add = [&](const std::string& front, const std::string& back, const std::vector<std::string>& tags) {
         // A literal newline cannot occur inside a field, so the pair is unambiguous.
         auto id = front + '\n' + back;
-        if (seen.insert(id).second) deck.cards.push_back({front, back, std::move(id)});
+        const auto [entry, inserted] = seen.try_emplace(id, deck.cards.size());
+        if (inserted) {
+            deck.cards.push_back({front, back, std::move(id), tags});
+        } else {
+            auto& existing = deck.cards[entry->second];
+            for (const auto& tag : tags) if (!has_tag(existing, tag)) existing.tags.push_back(tag);
+        }
     };
     for (int line_number = 1; !csv.empty(); ++line_number) {
         auto line = take(csv, '\n');
@@ -137,15 +142,20 @@ Deck parse_deck(std::string_view filename, std::string_view csv) {
                 throw std::runtime_error("keep each card on one line");
             }
             bool reverse_row = reversed;
+            std::vector<std::string> card_tags;
             if (row.size() == 3) {
                 std::string_view tags = row[2];
                 while (!tags.empty()) {
                     const auto tag = trim(take(tags, ';'));
                     if (tag.substr(0, 9) == "reversed=") reverse_row = reversal(tag.substr(9));
+                    else if (!tag.empty() && tag != "morse=1" &&
+                             std::find(card_tags.begin(), card_tags.end(), tag) == card_tags.end()) {
+                        card_tags.emplace_back(tag);
+                    }
                 }
             }
-            add(row[0], row[1]);
-            if (reverse_row) add(row[1], row[0]);
+            add(row[0], row[1], card_tags);
+            if (reverse_row) add(row[1], row[0], card_tags);
         } catch (const std::runtime_error& e) {
             throw std::runtime_error("CSV line " + std::to_string(line_number) + ": " + e.what());
         }
@@ -180,9 +190,14 @@ int parse_date(const std::string& value) {
     return day;
 }
 
-Counts summarize(const Deck& deck, const DeckState& state, int day) {
+bool has_tag(const Card& card, std::string_view tag) {
+    return tag.empty() || std::find(card.tags.begin(), card.tags.end(), tag) != card.tags.end();
+}
+
+Counts summarize(const Deck& deck, const DeckState& state, int day, std::string_view tag) {
     Counts counts;
     for (const auto& card : deck.cards) {
+        if (!has_tag(card, tag)) continue;
         const auto it = state.cards.find(card.id);
         if (it != state.cards.end() && it->second.suspended) {
             ++counts.suspended;
@@ -202,7 +217,8 @@ int introduced_today(const DeckState& state, int day) {
         [day](const auto& entry) { return entry.second.introduced == day; }));
 }
 
-const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining, bool respect_session_limit) {
+const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining,
+                      bool respect_session_limit, std::string_view tag) {
     if (respect_session_limit && state.session.done() >= session_limit) return nullptr;
     const Card* due = nullptr;
     const Card* fresh = nullptr;
@@ -210,6 +226,7 @@ const Card* next_card(const Deck& deck, const DeckState& state, int day, int new
     int earliest = 0;
     std::uint64_t oldest_review = 0;
     for (const auto& card : deck.cards) {
+        if (!has_tag(card, tag)) continue;
         const auto it = state.cards.find(card.id);
         if (it != state.cards.end() && it->second.suspended) continue;
         if (it == state.cards.end() || it->second.introduced < 0) {

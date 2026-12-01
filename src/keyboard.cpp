@@ -38,6 +38,7 @@ Key desktop_key(SDL_Keycode key) {
         case SDLK_u: return Key::restore;
         case SDLK_b: return Key::undo;
         case SDLK_r: return Key::review_due;
+        case SDLK_g: return Key::tags;
         case SDLK_y: return Key::yes;
         case SDLK_1: case SDLK_KP_1: return Key::again;
         case SDLK_2: case SDLK_KP_2: return Key::hard;
@@ -65,6 +66,7 @@ Key device_key(unsigned code) {
         case KEY_U: return Key::restore;
         case KEY_B: return Key::undo;
         case KEY_R: return Key::review_due;
+        case KEY_G: return Key::tags;
         case KEY_Y: return Key::yes;
         case KEY_1: case KEY_KP1: return Key::again;
         case KEY_2: case KEY_KP2: return Key::hard;

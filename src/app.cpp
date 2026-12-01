@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 #include <utility>
 
 namespace flashcard {
@@ -112,6 +113,7 @@ void App::go_back() {
         case Page::settings:
         case Page::info:
         case Page::restore:
+        case Page::tag_picker:
             page_ = Page::decks;
             break;
     }
@@ -140,7 +142,30 @@ void App::open_deck() {
     review_deck_ = selected_;
     auto& state = entry.state;
     if (state.session.closed) state.session = {};
-    show_card(next_card(entry.deck, state, day_, new_remaining()));
+    show_card(next_card(entry.deck, state, day_, new_remaining(), true, review_tag_));
+}
+
+void App::open_tags() {
+    if (decks_.empty()) return;
+    std::set<std::string> unique;
+    for (const auto& entry : decks_) {
+        if (!entry.error.empty()) continue;
+        for (const auto& card : entry.deck.cards) unique.insert(card.tags.begin(), card.tags.end());
+    }
+    tags_ = {""};
+    tags_.insert(tags_.end(), unique.begin(), unique.end());
+    tag_index_ = 0;
+    page_ = Page::tag_picker;
+}
+
+void App::tag_key(Key key) {
+    if (key == Key::up && tag_index_ > 0) --tag_index_;
+    else if (key == Key::down && tag_index_ + 1 < tags_.size()) ++tag_index_;
+    else if (key == Key::enter || key == Key::review_due) {
+        review_tag_ = tags_[tag_index_];
+        if (key == Key::enter) open_deck();
+        else open_all_decks();
+    }
 }
 
 void App::open_all_decks() {
@@ -181,7 +206,7 @@ const Card* App::next_mixed_card() {
         if (!entry.error.empty()) continue;
         const auto& state = entry.state;
         const int budget = settings_.daily_limit - introduced_today(state, day_);
-        const auto* card = next_card(entry.deck, state, day_, budget, false);
+        const auto* card = next_card(entry.deck, state, day_, budget, false, review_tag_);
         if (!card) continue;
         const auto saved = state.cards.find(card->id);
         auto rank = std::make_pair(1, 0);
@@ -217,7 +242,7 @@ void App::continue_review(const Card* next) {
 
 void App::save_review(DeckState state, bool keep_answer) {
     auto& entry = decks_[review_deck_];
-    const auto* next = all_decks_ ? nullptr : next_card(entry.deck, state, day_, new_remaining(&state));
+    const auto* next = all_decks_ ? nullptr : next_card(entry.deck, state, day_, new_remaining(&state), true, review_tag_);
     state.session.closed = all_decks_ ? state.session.done() >= session_limit : next == nullptr;
     try {
         disk_->save_state(entry.file, state);
@@ -245,7 +270,7 @@ const Card* App::undo_card() const {
     const auto& entry = decks_[all_decks_ ? *mixed_undo_ : review_deck_];
     if (!entry.state.last_grade) return nullptr;
     const auto found = std::find_if(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& card) {
-        return card.id == entry.state.last_grade->card_id;
+        return card.id == entry.state.last_grade->card_id && has_tag(card, review_tag_);
     });
     return found == entry.deck.cards.end() ? nullptr : &*found;
 }
@@ -271,7 +296,7 @@ void App::undo_last_grade() {
             show_card(card);
             review_stage_ = ReviewStage::answer;
         } else {
-            show_card(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, remaining));
+            show_card(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, remaining, true, review_tag_));
         }
     } catch (const std::exception& e) {
         error("Undo save error", e.what());
@@ -287,7 +312,7 @@ void App::review_key(Key key) {
         if (key == Key::space || key == Key::enter) {
             const auto& entry = decks_[review_deck_];
             day_ = today();
-            continue_review(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, new_remaining()));
+            continue_review(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, new_remaining(), true, review_tag_));
         }
     } else if (review_stage_ == ReviewStage::finished) {
         return;
@@ -390,8 +415,12 @@ void App::key(Key key) {
         case Page::decks:
             if (key == Key::up && selected_ > 0) --selected_;
             else if (key == Key::down && selected_ + 1 < decks_.size()) ++selected_;
-            else if (key == Key::enter) open_deck();
-            else if (key == Key::review_due) open_all_decks();
+            else if (key == Key::enter || key == Key::review_due) {
+                review_tag_.clear();
+                if (key == Key::enter) open_deck();
+                else open_all_decks();
+            }
+            else if (key == Key::tags) open_tags();
             else if (key == Key::info) page_ = Page::info;
             else if (key == Key::quit) running_ = false;
             else if (key == Key::settings) {
@@ -422,6 +451,9 @@ void App::key(Key key) {
             break;
         case Page::restore:
             restore_key(key);
+            break;
+        case Page::tag_picker:
+            tag_key(key);
             break;
         case Page::info:
         case Page::error:
@@ -528,13 +560,13 @@ void App::render_list() {
                             240, 32, 70, &lv_font_montserrat_14, muted);
         lv_obj_set_style_text_align(index, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    footer("F/X Move   Enter Open   R Review due");
+    footer("Enter Open   R Review due   G Tags");
 }
 
 void App::render_review() {
     const auto& entry = decks_[review_deck_];
     const int done = review_session().done();
-    const auto counts = summarize(entry.deck, entry.state, day_);
+    const auto counts = summarize(entry.deck, entry.state, day_, review_tag_);
     const int remaining = static_cast<int>(counts.due + std::min(counts.fresh, static_cast<std::size_t>(review_budget())));
     const bool closed = all_decks_ ? done >= session_limit || review_stage_ == ReviewStage::finished
                                    : entry.state.session.closed;
@@ -577,12 +609,25 @@ void App::render_settings() {
     footer("F/X Select   Z/C Adjust   Enter Save");
 }
 
+void App::render_tags() {
+    title("Choose a review tag");
+    const auto first = (tag_index_ / 4) * 4;
+    for (auto index = first; index < std::min(first + 4, tags_.size()); ++index) {
+        auto* row = panel(8, 36 + 26 * (index - first), 304, 24, index == tag_index_ ? selection : surface);
+        auto* name = label(row, tags_[index].empty() ? "All cards" : tags_[index], 7, 2, 288,
+                           text_font_ ? text_font_ : &lv_font_montserrat_16, index == tag_index_ ? accent : text);
+        lv_obj_set_height(name, 19);
+        lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    }
+    footer("F/X Select   Enter This deck   R All decks");
+}
+
 void App::render_help() {
     title("Keyboard help");
     switch (page_) {
         case Page::decks:
             body("F / X   Move through decks\nEnter Open    R Review due\nN Add a deck\n"
-                 "T  Settings    U  Restore cards\nEsc or Q   Return to HOME");
+                 "G Tags    T Settings    U Restore\nEsc or Q   Return to HOME");
             break;
         case Page::review:
             body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
@@ -619,6 +664,9 @@ void App::render() {
             break;
         case Page::settings:
             render_settings();
+            break;
+        case Page::tag_picker:
+            render_tags();
             break;
         case Page::info:
             title("Add a deck");
@@ -659,7 +707,7 @@ void App::render() {
                 if (!all_decks_ && i != review_deck_) continue;
                 const auto& entry = decks_[i];
                 if (!entry.error.empty()) continue;
-                const auto counts = summarize(entry.deck, entry.state, day_);
+                const auto counts = summarize(entry.deck, entry.state, day_, review_tag_);
                 const auto budget = all_decks_ ? settings_.daily_limit - introduced_today(entry.state, day_)
                                                : new_remaining();
                 int candidate = counts.next_due;
