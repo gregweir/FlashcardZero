@@ -49,7 +49,7 @@ configure_file(src/fonts.S.in generated/fonts.S @ONLY)
 set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S" PROPERTY
     OBJECT_DEPENDS "${STUDY_FONT};${CJK_FONT}")
 
-add_library(study STATIC src/study.cpp src/storage.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/assets.cpp")
+add_library(study STATIC src/study.cpp src/storage.cpp src/csv_edit.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/assets.cpp")
 target_include_directories(study PUBLIC src)
 target_link_libraries(study PRIVATE nlohmann_json::nlohmann_json)
 
@@ -74,6 +74,10 @@ if(BUILD_TESTING AND USE_DESKTOP)
     add_executable(storage_test tests/storage.cpp)
     target_link_libraries(storage_test PRIVATE study)
     add_test(NAME storage COMMAND storage_test)
+
+    add_executable(csv_edit_test tests/csv_edit.cpp)
+    target_link_libraries(csv_edit_test PRIVATE study)
+    add_test(NAME csv_edit COMMAND csv_edit_test)
 
     add_executable(preview_test tests/preview.cpp src/keyboard.cpp)
     target_link_libraries(preview_test PRIVATE study_view)

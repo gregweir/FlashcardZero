@@ -1,6 +1,7 @@
 #pragma once
 
 #include "study.hpp"
+#include "csv_edit.hpp"
 
 #include <filesystem>
 
@@ -18,6 +19,7 @@ struct DeckEntry {
     Deck deck;
     DeckState state;
     std::string error;
+    std::string csv;
 };
 
 class Storage {
@@ -36,6 +38,8 @@ public:
     void save_settings(const Settings& settings) const;
     std::vector<ReviewEvent> study_history() const;
     void save_stats(const StudyActivity& activity) const;
+    void edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
+                   std::optional<CsvCardFields> replacement) const;
 
 private:
     std::filesystem::path decks_;

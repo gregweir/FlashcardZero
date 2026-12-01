@@ -207,7 +207,7 @@ std::vector<DeckEntry> Storage::load_decks() const {
             return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
         });
         if (extension != ".csv" || fs::is_directory(file.symlink_status())) continue;
-        DeckEntry entry{file.path(), {}, {}, {}};
+        DeckEntry entry{file.path(), {}, {}, {}, {}};
         const auto name = entry.file.filename().string();
         entry.deck.name = valid_utf8(name) ? name : "Unnamed CSV";
         try {
@@ -215,7 +215,8 @@ std::vector<DeckEntry> Storage::load_decks() const {
             entry.state = load_state(entry.file);
             const auto content = read_file(entry.file, max_deck_bytes);
             if (!content) continue;
-            entry.deck = parse_deck(name, *content);
+            entry.deck = parse_deck(name, *content, true);
+            entry.csv = std::move(*content);
         } catch (const std::exception& e) {
             entry.error = e.what();
         }
@@ -408,6 +409,45 @@ void Storage::save_stats(const StudyActivity& activity) const {
     }
     const Json stats = {{"version", 1}, {"days", std::move(days)}};
     atomic_write(config_ / "stats.json", stats.dump(2) + '\n');
+}
+
+void Storage::edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
+                        std::optional<CsvCardFields> replacement) const {
+    if (entry.file.parent_path() != decks_) throw std::runtime_error("Deck must be in ~/decks/.");
+    const auto current = read_file(entry.file, max_deck_bytes);
+    if (!current || *current != entry.csv) throw std::runtime_error("Deck changed on disk. Reload it before editing.");
+    auto text = rewrite_csv_card(*current, row, replacement);
+    if (text.size() > max_deck_bytes) throw std::runtime_error("Deck is too large.");
+    auto deck = parse_deck(entry.file.filename().string(), text, true);
+
+    // A newly introduced pair needs a fresh schedule even if it was used in this file long ago.
+    auto state = entry.state;
+    bool reset = false;
+    if (replacement) {
+        for (const auto& card : deck.cards) {
+            if (!state.cards.count(card.id)) continue;
+            const auto same = std::find_if(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& old) {
+                return old.id == card.id;
+            });
+            if (same == entry.deck.cards.end()) {
+                if (state.last_grade && state.last_grade->card_id == card.id) state.last_grade.reset();
+                auto& retired = state.cards.at(card.id);
+                // Keep today's quota on an inactive key when it was already spent.
+                if (retired.introduced == today()) {
+                    state.cards.emplace(card.id + '\n' + std::to_string(state.review_sequence), retired);
+                }
+                state.cards.erase(card.id);
+                reset = true;
+            }
+        }
+    }
+    if (reset) {
+        save_state(entry.file, state);
+        entry.state = std::move(state);
+    }
+    atomic_write(entry.file, text);
+    entry.csv = std::move(text);
+    entry.deck = std::move(deck);
 }
 
 Settings Storage::load_settings() const {

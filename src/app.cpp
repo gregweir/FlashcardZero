@@ -119,6 +119,15 @@ void App::go_back() {
         case Page::stats:
             page_ = Page::decks;
             break;
+        case Page::editor:
+            if (editor_step_) --editor_step_;
+            else page_ = editor_return_;
+            editor_message_.clear();
+            break;
+        case Page::delete_card:
+            page_ = Page::review;
+            editor_message_.clear();
+            break;
     }
 }
 
@@ -311,6 +320,14 @@ void App::undo_last_grade() {
 void App::review_key(Key key) {
     if (key == Key::undo) {
         undo_last_grade();
+    } else if (key == Key::edit_card) {
+        begin_edit(false);
+    } else if (key == Key::delete_card && current_) {
+        editing_deck_ = review_deck_;
+        editing_row_ = current_->source_line;
+        editor_return_ = Page::review;
+        editor_message_.clear();
+        page_ = Page::delete_card;
     } else if (key == Key::end || (key == Key::enter && review_stage_ == ReviewStage::finished)) {
         page_ = Page::summary;
     } else if (review_stage_ == ReviewStage::again_saved) {
@@ -339,6 +356,77 @@ void App::review_key(Key key) {
                                  state.review_sequence});
         save_review(std::move(state), key == Key::again);
     }
+}
+
+bool App::accepts_text() const {
+    return page_ == Page::editor && !help_;
+}
+
+void App::text_input(std::string_view input) {
+    if (!accepts_text() || input.find_first_of("\r\n") != std::string_view::npos || !valid_utf8(input)) return;
+    auto& field = editor_fields_[editor_step_];
+    if (field.size() + input.size() > 4096) return;
+    field += input;
+    editor_message_.clear();
+    render();
+}
+
+void App::begin_edit(bool append) {
+    if (decks_.empty() || (!append && !current_)) return;
+    editing_deck_ = append ? selected_ : review_deck_;
+    if (!decks_[editing_deck_].error.empty()) return;
+    editor_return_ = page_;
+    editing_row_.reset();
+    editor_fields_ = {};
+    editor_step_ = 0;
+    editor_message_.clear();
+    if (!append) {
+        editing_row_ = current_->source_line;
+        editor_fields_ = {current_->reversed ? current_->back : current_->front,
+                          current_->reversed ? current_->front : current_->back, current_->source_tags};
+    }
+    page_ = Page::editor;
+}
+
+void App::editor_key(Key key) {
+    if (key == Key::erase_text) {
+        auto& field = editor_fields_[editor_step_];
+        if (!field.empty()) {
+            auto start = field.size() - 1;
+            while (start && (static_cast<unsigned char>(field[start]) & 0xc0) == 0x80) --start;
+            field.erase(start);
+        }
+        editor_message_.clear();
+    } else if (key == Key::enter) {
+        if (editor_step_ == 2) {
+            save_edit(false);
+        } else if (editor_fields_[editor_step_].find_first_not_of(" \t") != std::string::npos) {
+            ++editor_step_;
+            editor_message_.clear();
+        } else {
+            editor_message_ = "Enter text for this side.";
+        }
+    }
+}
+
+void App::save_edit(bool remove) {
+    auto& entry = decks_[editing_deck_];
+    try {
+        std::optional<CsvCardFields> replacement;
+        if (!remove) replacement = CsvCardFields{editor_fields_[0], editor_fields_[1], editor_fields_[2]};
+        disk_->edit_deck(entry, editing_row_, replacement);
+    } catch (const std::exception& e) {
+        editor_message_ = e.what();
+        return;
+    }
+    if (editor_return_ == Page::decks) {
+        page_ = Page::decks;
+        return;
+    }
+    current_ = nullptr;
+    day_ = today();
+    show_card(all_decks_ ? next_mixed_card()
+                         : next_card(entry.deck, entry.state, day_, new_remaining(), true, review_tag_));
 }
 
 void App::change_settings(Key key) {
@@ -395,6 +483,11 @@ void App::key(Key key) {
         running_ = false;
         return;
     }
+    if (accepts_text() && key != Key::back) {
+        editor_key(key);
+        render();
+        return;
+    }
     if (key == Key::help) {
         help_ = !help_;
         render();
@@ -435,6 +528,7 @@ void App::key(Key key) {
                 day_ = today();
                 page_ = Page::stats;
             }
+            else if (key == Key::add_card) begin_edit(true);
             else if (key == Key::info) page_ = Page::info;
             else if (key == Key::quit) running_ = false;
             else if (key == Key::settings) {
@@ -471,6 +565,11 @@ void App::key(Key key) {
             break;
         case Page::stats:
             break;
+        case Page::editor:
+            break;
+        case Page::delete_card:
+            if (key == Key::yes) save_edit(true);
+            break;
         case Page::info:
         case Page::error:
             if (key == Key::enter) refresh_decks();
@@ -479,6 +578,7 @@ void App::key(Key key) {
         case Page::summary:
             if (key == Key::enter) refresh_decks();
             else if (key == Key::undo) undo_last_grade();
+            else if (key == Key::end || key == Key::edit_card) begin_edit(false);
             break;
     }
     render();
@@ -682,17 +782,32 @@ void App::render_stats() {
     footer("F/X Scroll decks   Esc Back");
 }
 
+void App::render_editor() {
+    constexpr const char* fields[] = {"Front", "Back", "Tags"};
+    title(editing_row_ ? "Edit card" : "Add card");
+    label(screen_, std::string(fields[editor_step_]) + "   " + std::to_string(editor_step_ + 1) + " / 3",
+          10, 37, 300, &lv_font_montserrat_14, accent);
+    const auto hint = editing_row_ ? "Changed text starts a fresh schedule." : "Separate tags with semicolons.";
+    label(screen_, editor_message_.empty() ? hint : editor_message_, 10, 57, 300, &lv_font_montserrat_14,
+          editor_message_.empty() ? muted : danger);
+    body(editor_fields_[editor_step_] + "|", editor_message_.empty() ? 80 : 97);
+    lv_obj_update_layout(scroll_);
+    lv_obj_scroll_to_y(scroll_, lv_obj_get_scroll_bottom(scroll_), LV_ANIM_OFF);
+    footer(editor_step_ == 2 ? "Enter Save   Backspace Erase   Esc Back"
+                             : "Enter Next   Backspace Erase   Esc Back");
+}
+
 void App::render_help() {
     title("Keyboard help");
     switch (page_) {
         case Page::decks:
             body("F / X   Move through decks\nEnter Open    R Review due\nN Add a deck\n"
-                 "G Tags    T Settings    V Stats\nU Restore    Esc or Q Exit");
+                 "G Tags    T Settings    V Stats\nA Add card    U Restore\nEsc or Q Exit");
             break;
         case Page::review:
             body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
                  "1 Again  2 Hard  3 Good  4 Easy\nSpace / Enter   Continue after Again\n"
-                 "B  Undo grade    S  Suspend\nF / X   Scroll    E  Summary\nEsc   Back to decks");
+                 "B Undo   S Suspend   I Edit\nD Delete   E Summary\nIn summary: E Edit current\nF / X Scroll   Esc Back to decks");
             break;
         case Page::settings:
             body("F / X   Select a setting\nZ / C   Change its value\n"
@@ -730,6 +845,14 @@ void App::render() {
             break;
         case Page::stats:
             render_stats();
+            break;
+        case Page::editor:
+            render_editor();
+            break;
+        case Page::delete_card:
+            title("Delete card row?");
+            body(editor_message_.empty() ? "This removes the CSV row and any reversed card it creates." : editor_message_);
+            footer("Y Delete   Esc Cancel");
             break;
         case Page::info:
             title("Add a deck");

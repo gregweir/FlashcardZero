@@ -9,7 +9,8 @@ namespace flashcard {
 
 enum class Key {
     none, up, down, left, right, enter, space, back, home, help, settings,
-    info, quit, suspend, end, restore, undo, review_due, tags, stats, yes, again, hard, good, easy
+    info, quit, suspend, end, restore, undo, review_due, tags, stats, add_card, edit_card, delete_card,
+    erase_text, yes, again, hard, good, easy
 };
 
 class App {
@@ -18,10 +19,12 @@ public:
     ~App();
 
     void key(Key key);
+    void text_input(std::string_view text);
+    bool accepts_text() const;
     bool running() const { return running_; }
 
 private:
-    enum class Page { decks, review, summary, settings, info, suspend, restore, tag_picker, stats, error };
+    enum class Page { decks, review, summary, settings, info, suspend, restore, tag_picker, stats, editor, delete_card, error };
     enum class ReviewStage { question, answer, again_saved, finished };
 
     void refresh_decks();
@@ -59,6 +62,10 @@ private:
     void render_tags();
     void refresh_stats();
     void render_stats();
+    void begin_edit(bool append);
+    void editor_key(Key key);
+    void save_edit(bool remove);
+    void render_editor();
     void render_help();
 
     lv_obj_t* screen_ = nullptr;
@@ -96,6 +103,12 @@ private:
     bool running_ = true;
     ReviewStage review_stage_ = ReviewStage::question;
     bool help_ = false;
+    Page editor_return_ = Page::decks;
+    std::size_t editing_deck_ = 0;
+    std::size_t editor_step_ = 0;
+    std::optional<std::size_t> editing_row_;
+    std::array<std::string, 3> editor_fields_;
+    std::string editor_message_;
 };
 
 } // namespace flashcard

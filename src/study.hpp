@@ -19,6 +19,9 @@ struct Card {
     std::string back;
     std::string id;
     std::vector<std::string> tags;
+    std::size_t source_line = 0;
+    bool reversed = false;
+    std::string source_tags;
 };
 
 struct Deck {
@@ -86,7 +89,7 @@ struct Counts {
 };
 
 bool valid_utf8(std::string_view text);
-Deck parse_deck(std::string_view filename, std::string_view csv);
+Deck parse_deck(std::string_view filename, std::string_view csv, bool allow_empty = false);
 int today();
 std::string date_string(int day);
 int parse_date(const std::string& date);

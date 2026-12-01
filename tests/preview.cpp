@@ -52,6 +52,15 @@ void press(App& app, Keyboard& keyboard, SDL_Keycode code) {
     lv_refr_now(nullptr);
 }
 
+void type_text(App& app, Keyboard& keyboard, const char* text) {
+    SDL_Event event{};
+    event.type = SDL_TEXTINPUT;
+    SDL_strlcpy(event.text.text, text, sizeof(event.text.text));
+    SDL_PushEvent(&event);
+    keyboard.dispatch(app);
+    lv_refr_now(nullptr);
+}
+
 void snapshot(const char* directory, const char* name) {
     if (!directory) return;
     auto* image = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_ARGB8888);
@@ -330,6 +339,46 @@ int main(int argc, char** argv) try {
         check(on_screen("Streak 1   Total reviews 1") && on_screen("100%   Sample deck"), "stats survive reboot");
         check(fs::is_regular_file(stats.path / ".config/flashcardzero/stats.json"), "write stats projection");
         snapshot(captures, "stats");
+    }
+    {
+        TempHome editing;
+        fs::create_directory(editing.path / "decks");
+        const auto file = editing.path / "decks/edit.csv";
+        std::ofstream(file, std::ios::binary) << "\xef\xbb\xbf# deckname=Editable\r\n# keep this\r\nOld front,Old answer,tag\r\n";
+        Keyboard keyboard;
+        App app(editing.path);
+        press(app, keyboard, SDLK_a);
+        check(on_screen("Add card") && on_screen("Front"), "open add from deck list");
+        type_text(app, keyboard, "Added, front");
+        snapshot(captures, "editor");
+        press(app, keyboard, SDLK_RETURN);
+        type_text(app, keyboard, "Added \"answer\"");
+        press(app, keyboard, SDLK_RETURN);
+        type_text(app, keyboard, "tag;other");
+        press(app, keyboard, SDLK_RETURN);
+        check(on_screen("2 total"), "add card through all three text steps");
+        press(app, keyboard, SDLK_RETURN);
+        press(app, keyboard, SDLK_e);
+        check(on_screen("Session paused"), "E still opens the summary");
+        press(app, keyboard, SDLK_e);
+        check(on_screen("Changed text starts a fresh schedule"), "second E edits with a schedule warning");
+        press(app, keyboard, SDLK_BACKSPACE);
+        type_text(app, keyboard, "t!");
+        press(app, keyboard, SDLK_RETURN);
+        press(app, keyboard, SDLK_RETURN);
+        press(app, keyboard, SDLK_RETURN);
+        check(on_screen("Old front!"), "edit the original card");
+        press(app, keyboard, SDLK_d);
+        check(on_screen("Delete card row?"), "deletion needs confirmation");
+        press(app, keyboard, SDLK_ESCAPE);
+        check(on_screen("Old front!"), "cancel deletion");
+        press(app, keyboard, SDLK_d);
+        press(app, keyboard, SDLK_y);
+        check(on_screen("Added, front"), "delete only the reviewed CSV row");
+        std::ifstream saved(file, std::ios::binary);
+        const std::string csv((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+        check(csv == "\xef\xbb\xbf# deckname=Editable\r\n# keep this\r\n\"Added, front\",\"Added \"\"answer\"\"\",tag;other\r\n",
+              "editor preserves comments and writes standard CSV quotes");
     }
     {
         TempHome multilingual;

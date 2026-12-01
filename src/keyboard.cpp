@@ -40,6 +40,10 @@ Key desktop_key(SDL_Keycode key) {
         case SDLK_r: return Key::review_due;
         case SDLK_g: return Key::tags;
         case SDLK_v: return Key::stats;
+        case SDLK_a: return Key::add_card;
+        case SDLK_i: return Key::edit_card;
+        case SDLK_d: return Key::delete_card;
+        case SDLK_BACKSPACE: return Key::erase_text;
         case SDLK_y: return Key::yes;
         case SDLK_1: case SDLK_KP_1: return Key::again;
         case SDLK_2: case SDLK_KP_2: return Key::hard;
@@ -69,12 +73,58 @@ Key device_key(unsigned code) {
         case KEY_R: return Key::review_due;
         case KEY_G: return Key::tags;
         case KEY_V: return Key::stats;
+        case KEY_A: return Key::add_card;
+        case KEY_I: return Key::edit_card;
+        case KEY_D: return Key::delete_card;
+        case KEY_BACKSPACE: return Key::erase_text;
         case KEY_Y: return Key::yes;
         case KEY_1: case KEY_KP1: return Key::again;
         case KEY_2: case KEY_KP2: return Key::hard;
         case KEY_3: case KEY_KP3: return Key::good;
         case KEY_4: case KEY_KP4: return Key::easy;
         default: return Key::none;
+    }
+}
+
+char device_character(unsigned code, bool shift, bool tca) {
+    if (tca) {
+        // The built-in TCA8418 gives these symbols their own evdev codes.
+        constexpr std::pair<unsigned, char> symbols[] = {
+            {26, '!'}, {27, '@'}, {39, '#'}, {40, '$'}, {41, '%'}, {43, '^'},
+            {51, '&'}, {52, '*'}, {53, '('}, {55, '~'}, {69, '`'}, {70, '_'},
+            {71, '-'}, {72, '+'}, {73, '='}, {74, '['}, {75, ']'}, {76, '{'},
+            {77, '}'}, {79, ';'}, {80, ':'}, {81, '\''}, {82, '"'}, {83, '<'},
+            {85, '>'}, {86, '\\'}, {89, '|'}, {90, ','}, {91, '.'}, {92, '/'},
+            {93, '?'}, {94, ')'}
+        };
+        for (const auto& [key, character] : symbols) if (code == key) return character;
+    }
+    if (code >= KEY_1 && code <= KEY_0) {
+        return (shift && !tca ? "!@#$%^&*()" : "1234567890")[code - KEY_1];
+    }
+    constexpr std::pair<unsigned, std::string_view> rows[] = {
+        {KEY_Q, "qwertyuiop"}, {KEY_A, "asdfghjkl"}, {KEY_Z, "zxcvbnm"}
+    };
+    for (const auto& [start, row] : rows) {
+        if (code >= start && code - start < row.size()) {
+            const char character = row[code - start];
+            return shift ? character - 'a' + 'A' : character;
+        }
+    }
+    switch (code) {
+        case KEY_SPACE: return ' ';
+        case KEY_MINUS: return shift ? '_' : '-';
+        case KEY_EQUAL: return shift ? '+' : '=';
+        case KEY_LEFTBRACE: return shift ? '{' : '[';
+        case KEY_RIGHTBRACE: return shift ? '}' : ']';
+        case KEY_SEMICOLON: return shift ? ':' : ';';
+        case KEY_APOSTROPHE: return shift ? '"' : '\'';
+        case KEY_GRAVE: return shift ? '~' : '`';
+        case KEY_BACKSLASH: return shift ? '|' : '\\';
+        case KEY_COMMA: return shift ? '<' : ',';
+        case KEY_DOT: return shift ? '>' : '.';
+        case KEY_SLASH: return shift ? '?' : '/';
+        default: return 0;
     }
 }
 #endif
@@ -84,6 +134,7 @@ class Keyboard::Input {
 public:
     Input() {
 #if FCZ_DESKTOP
+        SDL_StopTextInput();
         SDL_SetEventFilter(filter, this);
 #else
         if (const std::string configured = APP_KEY_INPUT_DEVICE; !configured.empty()) {
@@ -101,8 +152,9 @@ public:
     ~Input() {
 #if FCZ_DESKTOP
         SDL_SetEventFilter(nullptr, nullptr);
+        SDL_StopTextInput();
 #else
-        for (int fd : devices_) close(fd);
+        for (const auto& device : devices_) close(device.fd);
 #endif
     }
 
@@ -116,20 +168,35 @@ public:
 
     void dispatch(App& app) {
 #if FCZ_DESKTOP
-        std::vector<Key> pending;
+        std::vector<Event> pending;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             pending.swap(events_);
         }
-        for (const auto key : pending) {
-            app.key(key);
+        for (const auto& event : pending) {
+            if (!event.text.empty()) app.text_input(event.text);
+            else app.key(event.key);
             if (!app.running()) return;
         }
+        if (app.accepts_text() != static_cast<bool>(SDL_IsTextInputActive())) {
+            if (app.accepts_text()) SDL_StartTextInput();
+            else SDL_StopTextInput();
+        }
 #else
-        for (int fd : devices_) {
+        for (auto& device : devices_) {
             input_event event{};
-            while (read(fd, &event, sizeof(event)) == sizeof(event)) {
-                if (event.type == EV_KEY && event.value == 1) app.key(device_key(event.code));
+            while (read(device.fd, &event, sizeof(event)) == sizeof(event)) {
+                if (event.type != EV_KEY) continue;
+                if (event.code == KEY_LEFTSHIFT) device.left_shift = event.value != 0;
+                else if (event.code == KEY_RIGHTSHIFT) device.right_shift = event.value != 0;
+                if (event.value != 1) continue;
+                if (app.accepts_text()) {
+                    const char character = device_character(event.code, device.left_shift || device.right_shift, device.tca);
+                    if (character) app.text_input(std::string_view(&character, 1));
+                    else app.key(device_key(event.code));
+                } else {
+                    app.key(device_key(event.code));
+                }
                 if (!app.running()) return;
             }
         }
@@ -138,23 +205,39 @@ public:
 
 private:
 #if FCZ_DESKTOP
+    struct Event {
+        Key key;
+        std::string text;
+    };
+
     static int filter(void* context, SDL_Event* sdl) {
         auto& input = *static_cast<Input*>(context);
         std::lock_guard<std::mutex> lock(input.mutex_);
         if (sdl->type == SDL_KEYDOWN || sdl->type == SDL_KEYUP) {
-            if (sdl->type == SDL_KEYDOWN && !sdl->key.repeat) input.events_.push_back(desktop_key(sdl->key.keysym.sym));
+            if (sdl->type == SDL_KEYDOWN && !sdl->key.repeat) input.events_.push_back({desktop_key(sdl->key.keysym.sym), {}});
+            return 0;
+        }
+        if (sdl->type == SDL_TEXTINPUT) {
+            input.events_.push_back({Key::none, sdl->text.text});
             return 0;
         }
         if (sdl->type == SDL_QUIT ||
             (sdl->type == SDL_WINDOWEVENT && sdl->window.event == SDL_WINDOWEVENT_CLOSE)) {
-            input.events_.push_back(Key::home);
+            input.events_.push_back({Key::home, {}});
             return 0;
         }
         return 1;
     }
-    std::vector<Key> events_;
+    std::vector<Event> events_;
     std::mutex mutex_;
 #else
+    struct Device {
+        int fd;
+        bool tca;
+        bool left_shift = false;
+        bool right_shift = false;
+    };
+
     void add(const std::filesystem::path& path) {
         const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) return;
@@ -163,12 +246,16 @@ private:
         const auto has = [&](unsigned key) { return keys[key / bits] & (1UL << (key % bits)); };
         if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys.data()) >= 0 &&
             ((has(KEY_ENTER) && has(KEY_SPACE) && has(KEY_Q)) || (has(KEY_HELP) && has(KEY_F1)))) {
-            devices_.push_back(fd);
+            char name[128]{};
+            ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
+            const std::string_view device(name);
+            devices_.push_back({fd, device.find("tca8418") != std::string_view::npos ||
+                                    device.find("TCA8418") != std::string_view::npos});
         } else {
             close(fd);
         }
     }
-    std::vector<int> devices_;
+    std::vector<Device> devices_;
 #endif
 };
 
