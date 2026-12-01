@@ -12,6 +12,7 @@ enum class Reveal { both, space, enter };
 struct Settings {
     int daily_limit = 10;
     Reveal reveal = Reveal::both;
+    int morse_wpm = 15;
 };
 
 struct DeckEntry {

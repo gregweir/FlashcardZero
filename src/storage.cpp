@@ -457,11 +457,13 @@ Settings Storage::load_settings() const {
         const auto json = read_json(*data);
         const auto limit = saved_integer(json.at("new_cards_per_day"), 3, 20);
         if (limit != 3 && limit != 5 && limit != 10 && limit != 20) throw std::runtime_error("Invalid daily limit.");
+        const auto wpm = json.contains("morse_wpm") ? saved_integer(json.at("morse_wpm"), 5, 18) : 15;
+        Settings settings{static_cast<int>(limit), Reveal::both, static_cast<int>(wpm)};
         const auto key = json.at("reveal_key").get<std::string>();
-        if (key == "space") return {static_cast<int>(limit), Reveal::space};
-        if (key == "enter") return {static_cast<int>(limit), Reveal::enter};
-        if (key == "both") return {static_cast<int>(limit), Reveal::both};
-        throw std::runtime_error("Invalid reveal key.");
+        if (key == "space") settings.reveal = Reveal::space;
+        else if (key == "enter") settings.reveal = Reveal::enter;
+        else if (key != "both") throw std::runtime_error("Invalid reveal key.");
+        return settings;
     } catch (const std::exception&) {
         throw std::runtime_error("Settings file is unreadable. Check ~/.config/flashcardzero/settings.json.");
     }
@@ -469,7 +471,7 @@ Settings Storage::load_settings() const {
 
 void Storage::save_settings(const Settings& settings) const {
     const Json json = {{"version", 1}, {"new_cards_per_day", settings.daily_limit},
-                       {"reveal_key", reveal_name(settings.reveal)}};
+                       {"reveal_key", reveal_name(settings.reveal)}, {"morse_wpm", settings.morse_wpm}};
     atomic_write(config_ / "settings.json", json.dump(2) + '\n');
 }
 

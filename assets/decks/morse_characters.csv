@@ -40,3 +40,12 @@
 --..--,Comma,punctuation
 ..--..,Question mark,punctuation
 -..-.,Slash,punctuation
+# Listen to a letter or digit before revealing. Filter by tag tone to practise these eight cards.
+A,A (Alfa),tone;letter;morse=1
+B,B (Bravo),tone;letter;morse=1
+C,C (Charlie),tone;letter;morse=1
+1,1 (one),tone;digit;morse=1
+2,2 (two),tone;digit;morse=1
+3,3 (three),tone;digit;morse=1
+4,4 (four),tone;digit;morse=1
+5,5 (five),tone;digit;morse=1

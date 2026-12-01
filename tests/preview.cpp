@@ -381,6 +381,21 @@ int main(int argc, char** argv) try {
               "editor preserves comments and writes standard CSV quotes");
     }
     {
+        TempHome morse;
+        fs::create_directory(morse.path / "decks");
+        std::ofstream(morse.path / "decks/audio.csv") << "# deckname=Audio # type=morse\nE,Letter Echo\n";
+        Keyboard keyboard;
+        App app(morse.path);
+        press(app, keyboard, SDLK_RETURN);
+        app.update();
+        check(on_screen("MORSE QUESTION") && on_screen("Listen to the Morse tones"), "Morse prompts play on entry");
+        press(app, keyboard, SDLK_p);
+        press(app, keyboard, SDLK_SPACE);
+        check(on_screen("Letter Echo"), "Morse reveal uses the normal key");
+        press(app, keyboard, SDLK_3);
+        check(on_screen("Cards graded    1"), "Morse uses the ordinary scheduler");
+    }
+    {
         TempHome multilingual;
         fs::create_directory(multilingual.path / "decks");
         std::ofstream(multilingual.path / "decks/language.csv") << "あ,日本語\n";

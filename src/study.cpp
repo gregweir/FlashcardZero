@@ -97,17 +97,19 @@ Deck parse_deck(std::string_view filename, std::string_view csv, bool allow_empt
     if (csv.substr(0, 3) == "\xef\xbb\xbf") csv.remove_prefix(3);
     Deck deck{std::string(filename.substr(0, filename.find_last_of('.'))), {}};
     bool reversed = false;
+    bool morse_deck = false;
     bool in_header = true;
     std::map<std::string, std::size_t> seen;
     const auto add = [&](const std::string& front, const std::string& back, const std::vector<std::string>& tags,
-                         std::size_t line, bool reverse, const std::string& source_tags) {
+                         std::size_t line, bool reverse, const std::string& source_tags, bool morse) {
         // A literal newline cannot occur inside a field, so the pair is unambiguous.
         auto id = front + '\n' + back;
         const auto [entry, inserted] = seen.try_emplace(id, deck.cards.size());
         if (inserted) {
-            deck.cards.push_back({front, back, std::move(id), tags, line, reverse, source_tags});
+            deck.cards.push_back({front, back, std::move(id), tags, line, reverse, source_tags, morse});
         } else {
             auto& existing = deck.cards[entry->second];
+            existing.morse = existing.morse || morse;
             for (const auto& tag : tags) if (!has_tag(existing, tag)) existing.tags.push_back(tag);
         }
     };
@@ -127,6 +129,8 @@ Deck parse_deck(std::string_view filename, std::string_view csv, bool allow_empt
                             deck.name = name;
                         } else if (entry.substr(0, 9) == "reversed=") {
                             reversed = reversal(trim(entry.substr(9)));
+                        } else if (entry == "type=morse") {
+                            morse_deck = true;
                         }
                     }
                 }
@@ -144,21 +148,23 @@ Deck parse_deck(std::string_view filename, std::string_view csv, bool allow_empt
                 throw std::runtime_error("keep each card on one line");
             }
             bool reverse_row = reversed;
+            bool morse = morse_deck;
             std::vector<std::string> card_tags;
             if (row.size() == 3) {
                 std::string_view tags = row[2];
                 while (!tags.empty()) {
                     const auto tag = trim(take(tags, ';'));
                     if (tag.substr(0, 9) == "reversed=") reverse_row = reversal(tag.substr(9));
-                    else if (!tag.empty() && tag != "morse=1" &&
+                    else if (tag == "morse=1") morse = true;
+                    else if (!tag.empty() &&
                              std::find(card_tags.begin(), card_tags.end(), tag) == card_tags.end()) {
                         card_tags.emplace_back(tag);
                     }
                 }
             }
             const std::string source_tags = row.size() == 3 ? row[2] : std::string{};
-            add(row[0], row[1], card_tags, line_number, false, source_tags);
-            if (reverse_row) add(row[1], row[0], card_tags, line_number, true, source_tags);
+            add(row[0], row[1], card_tags, line_number, false, source_tags, morse);
+            if (reverse_row) add(row[1], row[0], card_tags, line_number, true, source_tags, morse);
         } catch (const std::runtime_error& e) {
             throw std::runtime_error("CSV line " + std::to_string(line_number) + ": " + e.what());
         }

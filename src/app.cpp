@@ -238,9 +238,32 @@ const Card* App::next_mixed_card() {
 }
 
 void App::show_card(const Card* card) {
+    morse_audio_.stop();
+    morse_error_.clear();
     current_ = card;
     review_stage_ = ReviewStage::question;
     page_ = current_ ? Page::review : Page::summary;
+    if (current_ && current_->morse) play_morse();
+}
+
+void App::play_morse() {
+    const auto& front = current_->front;
+    if (!front.empty() && front.size() <= 6 && front.find_first_not_of(".-") == std::string::npos) {
+        morse_audio_.play_pattern(front, settings_.morse_wpm);
+    } else {
+        morse_audio_.play(front, settings_.morse_wpm);
+    }
+    morse_error_ = morse_audio_.error();
+}
+
+void App::update() {
+    morse_audio_.update();
+    if (!running_ || page_ != Page::review || !current_ || !current_->morse) return;
+    const auto error = morse_audio_.error();
+    if (!error.empty() && error != morse_error_) {
+        morse_error_ = error;
+        render();
+    }
 }
 
 void App::continue_review(const Card* next) {
@@ -309,6 +332,7 @@ void App::undo_last_grade() {
         if ((previous && previous->introduced >= 0) || remaining > 0) {
             show_card(card);
             review_stage_ = ReviewStage::answer;
+            morse_audio_.stop();
         } else {
             show_card(all_decks_ ? next_mixed_card() : next_card(entry.deck, entry.state, day_, remaining, true, review_tag_));
         }
@@ -320,6 +344,8 @@ void App::undo_last_grade() {
 void App::review_key(Key key) {
     if (key == Key::undo) {
         undo_last_grade();
+    } else if (key == Key::play_morse && current_ && current_->morse) {
+        play_morse();
     } else if (key == Key::edit_card) {
         begin_edit(false);
     } else if (key == Key::delete_card && current_) {
@@ -344,6 +370,7 @@ void App::review_key(Key key) {
         if ((key == Key::enter && settings_.reveal != Reveal::space) ||
             (key == Key::space && settings_.reveal != Reveal::enter)) {
             review_stage_ = ReviewStage::answer;
+            morse_audio_.stop();
         }
     } else if (key >= Key::again && key <= Key::easy) {
         auto state = review_state();
@@ -431,15 +458,17 @@ void App::save_edit(bool remove) {
 
 void App::change_settings(Key key) {
     if (key == Key::up || key == Key::down) {
-        settings_row_ = 1 - settings_row_;
+        settings_row_ = (settings_row_ + (key == Key::up ? 2 : 1)) % 3;
     } else if (key == Key::left || key == Key::right) {
         const int delta = key == Key::right ? 1 : -1;
         if (settings_row_ == 0) {
             const auto pos = std::find(limits.begin(), limits.end(), pending_.daily_limit) - limits.begin();
             const auto count = static_cast<int>(limits.size());
             pending_.daily_limit = limits[(pos + delta + count) % count];
-        } else {
+        } else if (settings_row_ == 1) {
             pending_.reveal = static_cast<Reveal>((static_cast<int>(pending_.reveal) + delta + 3) % 3);
+        } else {
+            pending_.morse_wpm = std::clamp(pending_.morse_wpm + delta, 5, 18);
         }
     } else if (key == Key::enter) {
         try {
@@ -698,16 +727,23 @@ void App::render_review() {
     const bool question = review_stage_ == ReviewStage::question;
     const bool again = review_stage_ == ReviewStage::again_saved;
     const bool finished = review_stage_ == ReviewStage::finished;
-    const char* heading = question ? "QUESTION" : again ? "Again saved" : finished ? "Session complete" : "ANSWER";
+    const char* heading = question ? (current_->morse ? "MORSE QUESTION" : "QUESTION")
+                                   : again ? "Again saved" : finished ? "Session complete" : "ANSWER";
     label(screen_, heading, 12, 44, 175, &lv_font_montserrat_14, accent);
     if (undo_card()) {
         auto* undo = label(screen_, "B Undo grade", 188, 44, 120, &lv_font_montserrat_14, muted);
         lv_obj_set_style_text_align(undo, LV_TEXT_ALIGN_RIGHT, 0);
     }
-    body(question ? current_->front : current_->back, 64,
-         study_font_ ? study_font_ : &lv_font_montserrat_20);
+    if (question && current_->morse) {
+        body(morse_error_.empty() ? "Listen to the Morse tones.\nP plays them again."
+                                  : morse_error_ + "\n" + current_->front, 64);
+    } else {
+        body(question ? current_->front : current_->back, 64,
+             study_font_ ? study_font_ : &lv_font_montserrat_20);
+    }
     if (finished) footer("Enter Summary   Esc Decks");
-    else if (question) footer(std::string(reveal_label(settings_.reveal)) + " Reveal   S Suspend   E Pause");
+    else if (question) footer(std::string(reveal_label(settings_.reveal)) +
+                             (current_->morse ? " Reveal   P Play   E Pause" : " Reveal   S Suspend   E Pause"));
     else if (again) footer(closed ? "Space / Enter Summary" : "Space / Enter Next   E Pause");
     else footer("1 Again    2 Hard    3 Good    4 Easy");
 }
@@ -715,13 +751,14 @@ void App::render_review() {
 void App::render_settings() {
     title("Settings");
     const auto row = [&](int index, const std::string& name, const std::string& value) {
-        auto* box = panel(8, 39 + index * 51, 304, 45, index == settings_row_ ? selection : surface);
-        label(box, name, 10, 13, 161, &lv_font_montserrat_14, text);
-        auto* choice = label(box, value, 169, 13, 124, &lv_font_montserrat_14, accent);
+        auto* box = panel(8, 36 + index * 35, 304, 32, index == settings_row_ ? selection : surface);
+        label(box, name, 10, 8, 161, &lv_font_montserrat_14, text);
+        auto* choice = label(box, value, 169, 8, 124, &lv_font_montserrat_14, accent);
         lv_obj_set_style_text_align(choice, LV_TEXT_ALIGN_RIGHT, 0);
     };
     row(0, "New cards per day", "<  " + std::to_string(pending_.daily_limit) + "  >");
     row(1, "Reveal key", "< " + std::string(reveal_label(pending_.reveal)) + " >");
+    row(2, "Morse speed", "< " + std::to_string(pending_.morse_wpm) + " WPM >");
     footer("F/X Select   Z/C Adjust   Enter Save");
 }
 
@@ -807,7 +844,7 @@ void App::render_help() {
         case Page::review:
             body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
                  "1 Again  2 Hard  3 Good  4 Easy\nSpace / Enter   Continue after Again\n"
-                 "B Undo   S Suspend   I Edit\nD Delete   E Summary\nIn summary: E Edit current\nF / X Scroll   Esc Back to decks");
+                 "B Undo   S Suspend   I Edit\nD Delete   E Summary   P Morse\nIn summary: E Edit current\nF / X Scroll   Esc Back to decks");
             break;
         case Page::settings:
             body("F / X   Select a setting\nZ / C   Change its value\n"
@@ -821,6 +858,7 @@ void App::render_help() {
 }
 
 void App::render() {
+    if (page_ != Page::review || help_) morse_audio_.stop();
     lv_obj_clean(screen_);
     scroll_ = nullptr;
     lv_obj_remove_flag(screen_, LV_OBJ_FLAG_SCROLLABLE);

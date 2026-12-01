@@ -22,6 +22,7 @@ struct Card {
     std::size_t source_line = 0;
     bool reversed = false;
     std::string source_tags;
+    bool morse = false;
 };
 
 struct Deck {

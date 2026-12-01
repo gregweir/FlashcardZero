@@ -1,6 +1,7 @@
 #pragma once
 
 #include "storage.hpp"
+#include "morse_audio.hpp"
 #include "lvgl.h"
 
 #include <memory>
@@ -10,7 +11,7 @@ namespace flashcard {
 enum class Key {
     none, up, down, left, right, enter, space, back, home, help, settings,
     info, quit, suspend, end, restore, undo, review_due, tags, stats, add_card, edit_card, delete_card,
-    erase_text, yes, again, hard, good, easy
+    erase_text, play_morse, yes, again, hard, good, easy
 };
 
 class App {
@@ -19,6 +20,7 @@ public:
     ~App();
 
     void key(Key key);
+    void update();
     void text_input(std::string_view text);
     bool accepts_text() const;
     bool running() const { return running_; }
@@ -66,6 +68,7 @@ private:
     void editor_key(Key key);
     void save_edit(bool remove);
     void render_editor();
+    void play_morse();
     void render_help();
 
     lv_obj_t* screen_ = nullptr;
@@ -109,6 +112,8 @@ private:
     std::optional<std::size_t> editing_row_;
     std::array<std::string, 3> editor_fields_;
     std::string editor_message_;
+    MorseAudio morse_audio_;
+    std::string morse_error_;
 };
 
 } // namespace flashcard
