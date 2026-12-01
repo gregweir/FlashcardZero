@@ -1,0 +1,70 @@
+#pragma once
+
+#include "storage.hpp"
+#include "lvgl.h"
+
+#include <memory>
+
+namespace flashcard {
+
+enum class Key {
+    none, up, down, left, right, enter, space, back, home, help, settings,
+    info, quit, suspend, end, restore, yes, again, hard, good, easy
+};
+
+class App {
+public:
+    explicit App(const std::filesystem::path& home);
+    ~App();
+
+    void key(Key key);
+    bool running() const { return running_; }
+
+private:
+    enum class Page { decks, review, summary, settings, info, suspend, restore, error };
+
+    void refresh_decks();
+    void render();
+    void open_deck();
+    void review_key(Key key);
+    void change_settings(Key key);
+    void restore_key(Key key);
+    void advance(DeckState state);
+    void error(std::string title, std::string message);
+    int new_remaining(const DeckState* replacement = nullptr) const;
+
+    lv_obj_t* label(lv_obj_t* parent, const std::string& text, int x, int y, int width,
+                    const lv_font_t* font, std::uint32_t color) const;
+    lv_obj_t* panel(int x, int y, int width, int height, std::uint32_t color) const;
+    void title(const std::string& name, const std::string& detail = {});
+    void footer(const std::string& text);
+    void body(const std::string& text, int y = 42, const lv_font_t* font = nullptr);
+    void render_list();
+    void render_review();
+    void render_settings();
+    void render_help();
+
+    lv_obj_t* screen_ = nullptr;
+    lv_obj_t* scroll_ = nullptr;
+    lv_font_t* study_font_ = nullptr;
+    lv_font_t* text_font_ = nullptr;
+    std::filesystem::path home_;
+    std::unique_ptr<Storage> disk_;
+    std::vector<DeckEntry> decks_;
+    Settings settings_;
+    Settings pending_;
+    std::string settings_error_;
+    std::string error_title_;
+    std::string error_message_;
+    Page page_ = Page::decks;
+    std::size_t selected_ = 0;
+    std::size_t restoring_ = 0;
+    int settings_row_ = 0;
+    int day_;
+    const Card* current_ = nullptr;
+    bool running_ = true;
+    bool revealed_ = false;
+    bool help_ = false;
+};
+
+} // namespace flashcard

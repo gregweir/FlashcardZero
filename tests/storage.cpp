@@ -1,0 +1,75 @@
+#include "storage.hpp"
+
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
+
+using namespace flashcard;
+namespace fs = std::filesystem;
+
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct TempHome {
+    fs::path path;
+    TempHome() {
+        char pattern[] = "/tmp/flashcardzero-test-XXXXXX";
+        const char* dir = mkdtemp(pattern);
+        if (!dir) throw std::runtime_error("Could not create test home");
+        path = dir;
+    }
+    ~TempHome() { fs::remove_all(path); }
+};
+
+int main() try {
+    TempHome home;
+    const auto file = home.path / "decks/one.csv";
+    {
+        Storage disk(home.path);
+        disk.install_starters();
+        const auto starters = disk.load_decks();
+        check(starters.size() == 2 && starters[0].deck.cards.size() == 20 &&
+              starters[1].deck.cards.size() == 40, "install both starter decks");
+        std::ofstream(file) << "Question,Answer\n";
+        auto deck = parse_deck("one.csv", "Question,Answer\n");
+        DeckState state;
+        record_grade(state, deck.cards[0], Grade::easy, 20000);
+        disk.save_state(file, state);
+        disk.save_settings({5, Reveal::enter});
+        bool locked = false;
+        try { Storage concurrent(home.path); }
+        catch (const std::runtime_error&) { locked = true; }
+        check(locked, "prevent two writers for the same home");
+    }
+    {
+        Storage reopened(home.path);
+        check(reopened.load_settings().daily_limit == 5 && reopened.load_settings().reveal == Reveal::enter,
+              "settings survive reopening");
+        const auto state = reopened.load_state(file);
+        check(state.session.graded == 1 && state.session.correct == 1 &&
+              state.cards.begin()->second.due_day == 20004 && state.cards.begin()->second.introduced == 20000,
+              "grade and session counters survive reopening");
+        std::ofstream(home.path / "decks/.state/one.json.tmp") << "{";
+        check(reopened.load_state(file).session.graded == 1, "ignore interrupted temp file");
+        std::ofstream(home.path / "decks/.state/one.json") << "{";
+        const auto decks = reopened.load_decks();
+        check(decks.size() == 3 && !decks.back().error.empty(), "report corrupt state on its own deck");
+    }
+    TempHome custom;
+    fs::create_directory(custom.path / "decks");
+    std::ofstream(custom.path / "decks/my.csv") << "Q,A\n";
+    Storage disk(custom.path);
+    disk.install_starters();
+    check(disk.load_decks().size() == 1, "preserve a pre-existing deck folder");
+    fs::remove(custom.path / "decks/my.csv");
+    disk.install_starters();
+    check(disk.load_decks().empty(), "seed on first run only");
+    return EXIT_SUCCESS;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return EXIT_FAILURE;
+}

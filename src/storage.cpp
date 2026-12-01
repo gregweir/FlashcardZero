@@ -1,0 +1,302 @@
+#include "storage.hpp"
+#include "assets.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <fcntl.h>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <system_error>
+#include <unistd.h>
+
+namespace flashcard {
+namespace {
+
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+constexpr std::size_t max_deck_bytes = 2 * 1024 * 1024;
+constexpr std::size_t max_state_bytes = 64 * 1024 * 1024;
+
+class Descriptor {
+public:
+    explicit Descriptor(int fd) : fd_(fd) {}
+    ~Descriptor() { if (fd_ >= 0) close(fd_); }
+    Descriptor(const Descriptor&) = delete;
+    Descriptor& operator=(const Descriptor&) = delete;
+    int get() const { return fd_; }
+    int release() {
+        const int fd = fd_;
+        fd_ = -1;
+        return fd;
+    }
+private:
+    int fd_;
+};
+
+[[noreturn]] void io_error(const std::string& message) {
+    throw std::system_error(errno, std::generic_category(), message);
+}
+
+void sync_fd(int fd) {
+    while (fsync(fd) != 0) {
+        if (errno != EINTR) io_error("Couldn't sync to the card");
+    }
+}
+
+void sync_directory(const fs::path& path) {
+    const Descriptor dir(open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    if (dir.get() < 0) io_error("Couldn't open the storage folder");
+    sync_fd(dir.get());
+}
+
+void ensure_directory(const fs::path& path) {
+    const auto status = fs::symlink_status(path);
+    if (fs::is_directory(status)) return;
+    if (fs::exists(status)) throw std::runtime_error("Expected a local folder at " + path.string());
+    fs::create_directory(path);
+    sync_directory(path.parent_path());
+}
+
+std::optional<std::string> read_file(const fs::path& path, std::size_t limit) {
+    const Descriptor file(open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
+    if (file.get() < 0) {
+        if (errno == ENOENT) return std::nullopt;
+        io_error("Couldn't open " + path.filename().string());
+    }
+    struct stat status{};
+    if (fstat(file.get(), &status) != 0) io_error("Couldn't read file information");
+    if (!S_ISREG(status.st_mode)) throw std::runtime_error("Expected a regular file.");
+    if (static_cast<std::uintmax_t>(status.st_size) > limit) throw std::runtime_error("File is too large.");
+
+    std::string content;
+    std::array<char, 8192> buffer;
+    for (;;) {
+        const auto bytes = read(file.get(), buffer.data(), buffer.size());
+        if (bytes == 0) return content;
+        if (bytes < 0) {
+            if (errno == EINTR) continue;
+            io_error("Couldn't read " + path.filename().string());
+        }
+        content.append(buffer.data(), static_cast<std::size_t>(bytes));
+        if (content.size() > limit) throw std::runtime_error("File is too large.");
+    }
+}
+
+void atomic_write(const fs::path& path, std::string_view content, bool replace = true) {
+    const auto parent = path.parent_path();
+    auto temporary_path = (parent / ".flashcardzero-XXXXXX").string();
+    Descriptor file(mkostemp(temporary_path.data(), O_CLOEXEC));
+    if (file.get() < 0) io_error("Couldn't create a temporary file");
+    try {
+        while (!content.empty()) {
+            const auto bytes = write(file.get(), content.data(), content.size());
+            if (bytes <= 0) {
+                if (bytes < 0 && errno == EINTR) continue;
+                if (bytes == 0) errno = EIO;
+                io_error("Couldn't save to the card");
+            }
+            content.remove_prefix(static_cast<std::size_t>(bytes));
+        }
+        sync_fd(file.get());
+        if (close(file.release()) != 0) io_error("Couldn't close the saved file");
+        if (replace) {
+            if (rename(temporary_path.c_str(), path.c_str()) != 0) io_error("Couldn't replace the saved file");
+        } else {
+            // A deck copied from another machine during setup always wins.
+            if (link(temporary_path.c_str(), path.c_str()) != 0 && errno != EEXIST) {
+                io_error("Couldn't install a starter deck");
+            }
+            unlink(temporary_path.c_str());
+        }
+        sync_directory(parent);
+    } catch (...) {
+        unlink(temporary_path.c_str());
+        throw;
+    }
+}
+
+Json read_json(const std::string& content) {
+    auto json = Json::parse(content);
+    if (!json.is_object() || json.at("version") != 1) throw std::runtime_error("Unknown file format.");
+    return json;
+}
+
+std::uint64_t saved_integer(const Json& field, std::uint64_t min, std::uint64_t max) {
+    if (!field.is_number_integer() || (!field.is_number_unsigned() && field.get<std::int64_t>() < 0)) {
+        throw std::runtime_error("Invalid saved number.");
+    }
+    const auto value = field.get<std::uint64_t>();
+    if (value < min || value > max) throw std::runtime_error("Saved number out of range.");
+    return value;
+}
+
+fs::path state_filename(const fs::path& deck) {
+    if (deck.extension() == ".csv") {
+        const auto stem = deck.stem().string();
+        if (!stem.empty() && stem.size() <= 250) return stem + ".json";
+    } else {
+        const auto name = deck.filename().string();
+        // Keep alternate extension spellings separate from lowercase .csv files.
+        if (name.size() <= 250) return fs::path(".variants") / (name + ".json");
+    }
+    throw std::runtime_error("Use a shorter CSV filename.");
+}
+
+const char* reveal_name(Reveal reveal) {
+    switch (reveal) {
+        case Reveal::space: return "space";
+        case Reveal::enter: return "enter";
+        default: return "both";
+    }
+}
+
+} // namespace
+
+Storage::Storage(const fs::path& home)
+    : decks_(home / "decks"), state_(decks_ / ".state"), config_(home / ".config/flashcardzero") {
+    if (!home.is_absolute() || !fs::is_directory(home)) throw std::runtime_error("Home folder is unavailable.");
+    ensure_directory(decks_);
+    ensure_directory(state_);
+    ensure_directory(config_.parent_path());
+    ensure_directory(config_);
+    Descriptor lock(open((state_ / ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
+    if (lock.get() < 0) io_error("Couldn't open the deck lock");
+    if (flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EWOULDBLOCK) throw std::runtime_error("FlashcardZero is already open.");
+        io_error("Couldn't lock the deck folder");
+    }
+    lock_ = lock.release();
+}
+
+Storage::~Storage() {
+    close(lock_);
+}
+
+void Storage::install_starters() {
+    const auto marker = state_ / "starter-install";
+    const auto status = read_file(marker, 32);
+    if (status == "done\n") return;
+    if (!status) {
+        for (const auto& entry : fs::directory_iterator(decks_)) {
+            const auto name = entry.path().filename().string();
+            if (name != ".state" && name.rfind(".flashcardzero-", 0) != 0) {
+                atomic_write(marker, "done\n");
+                return;
+            }
+        }
+        atomic_write(marker, "pending\n");
+    }
+    atomic_write(decks_ / "cardputer_basics.csv", assets::basics_deck, false);
+    atomic_write(decks_ / "morse_characters.csv", assets::morse_deck, false);
+    atomic_write(marker, "done\n");
+}
+
+std::vector<DeckEntry> Storage::load_decks() const {
+    std::vector<DeckEntry> entries;
+    for (const auto& file : fs::directory_iterator(decks_)) {
+        auto extension = file.path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+            return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+        });
+        if (extension != ".csv" || fs::is_directory(file.symlink_status())) continue;
+        DeckEntry entry{file.path(), {}, {}, {}};
+        const auto name = entry.file.filename().string();
+        entry.deck.name = valid_utf8(name) ? name : "Unnamed CSV";
+        try {
+            if (!valid_utf8(name)) throw std::runtime_error("Save the filename as UTF-8 text.");
+            const auto content = read_file(entry.file, max_deck_bytes);
+            if (!content) continue;
+            entry.state = load_state(entry.file);
+            entry.deck = parse_deck(name, *content);
+        } catch (const std::exception& e) {
+            entry.error = e.what();
+        }
+        entries.push_back(std::move(entry));
+    }
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.file < b.file; });
+    return entries;
+}
+
+DeckState Storage::load_state(const fs::path& deck) const {
+    const auto path = state_ / state_filename(deck);
+    const auto data = read_file(path, max_state_bytes);
+    if (!data) return {};
+    try {
+        const auto json = read_json(*data);
+        DeckState state;
+        state.review_sequence = saved_integer(json.at("review_sequence"), 0,
+                                              std::numeric_limits<std::uint64_t>::max() - 1);
+        const auto& session = json.at("session");
+        state.session.graded = saved_integer(session.at("graded"), 0, session_limit);
+        state.session.correct = saved_integer(session.at("correct"), 0, state.session.graded);
+        state.session.suspended = saved_integer(session.at("suspended"), 0, session_limit - state.session.graded);
+        state.session.closed = session.at("closed").get<bool>();
+        const auto& cards = json.at("cards");
+        if (!cards.is_object()) throw std::runtime_error("Expected a card map.");
+        for (auto card = cards.begin(); card != cards.end(); ++card) {
+            const auto& value = card.value();
+            CardState saved;
+            saved.ease = saved_integer(value.at("ease_percent"), 130, 350);
+            saved.interval = saved_integer(value.at("interval_days"), 0, maximum_interval);
+            saved.last_review = saved_integer(value.at("last_review"), 0, state.review_sequence);
+            saved.suspended = value.at("suspended").get<bool>();
+            if (!value.at("introduced").is_null()) {
+                saved.introduced = parse_date(value.at("introduced").get<std::string>());
+                saved.due_day = parse_date(value.at("due_date").get<std::string>());
+            }
+            state.cards.emplace(card.key(), saved);
+        }
+        return state;
+    } catch (const std::exception&) {
+        throw std::runtime_error("Progress file is unreadable. Check ~/decks/.state/" + state_filename(deck).string() + ".");
+    }
+}
+
+void Storage::save_state(const fs::path& deck, const DeckState& state) const {
+    Json cards = Json::object();
+    for (const auto& [id, value] : state.cards) {
+        cards[id] = {{"ease_percent", value.ease}, {"interval_days", value.interval},
+                     {"due_date", value.introduced < 0 ? Json(nullptr) : Json(date_string(value.due_day))},
+                     {"introduced", value.introduced < 0 ? Json(nullptr) : Json(date_string(value.introduced))},
+                     {"last_review", value.last_review}, {"suspended", value.suspended}};
+    }
+    const Json json = {{"version", 1}, {"cards", std::move(cards)}, {"review_sequence", state.review_sequence},
+                       {"session", {{"graded", state.session.graded}, {"correct", state.session.correct},
+                                    {"suspended", state.session.suspended}, {"closed", state.session.closed}}}};
+    auto text = json.dump(2) + '\n';
+    if (text.size() > max_state_bytes) throw std::runtime_error("Progress file is too large to save.");
+    const auto path = state_ / state_filename(deck);
+    if (path.parent_path() != state_) ensure_directory(path.parent_path());
+    atomic_write(path, text);
+}
+
+Settings Storage::load_settings() const {
+    const auto data = read_file(config_ / "settings.json", 4096);
+    if (!data) return {};
+    try {
+        const auto json = read_json(*data);
+        const auto limit = saved_integer(json.at("new_cards_per_day"), 3, 20);
+        if (limit != 3 && limit != 5 && limit != 10 && limit != 20) throw std::runtime_error("Invalid daily limit.");
+        const auto key = json.at("reveal_key").get<std::string>();
+        if (key == "space") return {static_cast<int>(limit), Reveal::space};
+        if (key == "enter") return {static_cast<int>(limit), Reveal::enter};
+        if (key == "both") return {static_cast<int>(limit), Reveal::both};
+        throw std::runtime_error("Invalid reveal key.");
+    } catch (const std::exception&) {
+        throw std::runtime_error("Settings file is unreadable. Check ~/.config/flashcardzero/settings.json.");
+    }
+}
+
+void Storage::save_settings(const Settings& settings) const {
+    const Json json = {{"version", 1}, {"new_cards_per_day", settings.daily_limit},
+                       {"reveal_key", reveal_name(settings.reveal)}};
+    atomic_write(config_ / "settings.json", json.dump(2) + '\n');
+}
+
+} // namespace flashcard

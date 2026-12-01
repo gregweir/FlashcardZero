@@ -1,0 +1,70 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace flashcard {
+
+constexpr int session_limit = 20;
+constexpr int maximum_interval = 36500;
+
+struct Card {
+    std::string front;
+    std::string back;
+    std::string id;
+};
+
+struct Deck {
+    std::string name;
+    std::vector<Card> cards;
+};
+
+struct CardState {
+    int ease = 250;
+    int interval = 0;
+    int due_day = 0;
+    int introduced = -1;
+    std::uint64_t last_review = 0;
+    bool suspended = false;
+};
+
+struct Session {
+    int graded = 0;
+    int correct = 0;
+    int suspended = 0;
+    bool closed = false;
+
+    int done() const { return graded + suspended; }
+};
+
+struct DeckState {
+    std::map<std::string, CardState> cards;
+    Session session;
+    std::uint64_t review_sequence = 0;
+};
+
+struct Counts {
+    std::size_t due = 0;
+    std::size_t fresh = 0;
+    std::size_t suspended = 0;
+    int next_due = -1;
+};
+
+enum class Grade { again = 1, hard, good, easy };
+
+bool valid_utf8(std::string_view text);
+Deck parse_deck(std::string_view filename, std::string_view csv);
+int today();
+std::string date_string(int day);
+int parse_date(const std::string& date);
+Counts summarize(const Deck& deck, const DeckState& state, int day);
+int introduced_today(const DeckState& state, int day);
+const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining);
+void record_grade(DeckState& state, const Card& card, Grade grade, int day);
+void suspend_card(DeckState& state, const Card& card);
+
+} // namespace flashcard

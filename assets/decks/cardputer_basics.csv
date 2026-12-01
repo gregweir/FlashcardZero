@@ -1,0 +1,21 @@
+# deckname=Master your Cardputer # reversed=0
+What is HOME on the Cardputer Zero?,The launcher that lists your apps. Cardputer Zero in Practice: Ch. 3.,home
+How do you open the selected app on HOME?,Press Enter. Cardputer Zero in Practice: Ch. 3.,home;keys
+How do you return to HOME from an app?,Hold Esc. Cardputer Zero in Practice: Ch. 3.,home;keys
+Which keys move up and down on the Zero?,Fn+F moves up. Fn+X moves down. Cardputer Zero in Practice: Ch. 3.,keys
+Which keys move left and right on the Zero?,Fn+Z moves left. Fn+C moves right. Cardputer Zero in Practice: Ch. 3.,keys
+How do you show an app's keyboard help?,Press Fn+H in apps that offer help. Cardputer Zero in Practice: Ch. 3.,keys
+What does the Sym modifier type?,Symbols printed in blue. Cardputer Zero in Practice: Ch. 3.,keys
+Where can you repeat the first-boot key tutorial?,Open Keyboard Guide from HOME. Cardputer Zero in Practice: Ch. 3.,home;keys
+Where does the Zero keep Linux and your files?,On the system microSD card. Cardputer Zero in Practice: Ch. 2.,hardware
+Does the C155 Lite come with a system microSD?,No. Flash the Zero image to a card before first boot. Cardputer Zero in Practice: Ch. 3.,hardware
+Which connector takes a wired network cable?,The Ethernet port. Cardputer Zero in Practice: Ch. 2.,ports
+Which connector takes wired headphones?,The 3.5 mm audio jack. Cardputer Zero in Practice: Ch. 2.,ports
+What is Host mode for on the USB switch?,Use it when the Zero controls USB peripherals. Cardputer Zero in Practice: Ch. 2.,ports
+What is Slave mode for on the USB switch?,It lets another computer act as the USB host for the Zero. Cardputer Zero in Practice: Ch. 2.,ports
+Where do you start a Store install?,Open Store from HOME. Cardputer Zero in Practice: Ch. 8.,store
+Which key opens share-code entry on the Store home page?,Press 5. Cardputer Zero in Practice: Ch. 8.,store;keys
+What does a Store share code identify?,One app in the Store. Type its four characters and press Enter. Cardputer Zero in Practice: Ch. 8.,store
+Which share code finds CWTrainerZero?,CWTZ. Use it to practise copying Morse by ear. Cardputer Zero in Practice: Ch. 8.,store
+Which HOME app opens a local shell?,Open CLI. Cardputer Zero in Practice: Ch. 3.,home
+How can you copy a file from your computer to the Zero over SSH?,Use scp with the Zero as the destination. Cardputer Zero in Practice: Ch. 5.,files

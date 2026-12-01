@@ -1,0 +1,30 @@
+{
+  "package_name": "flashcardzero",
+  "version": "0.1.0-1",
+  "app_name": "FlashcardZero",
+  "bin_name": "flashcardzero",
+  "description": "Offline spaced-repetition flashcards for M5Stack Cardputer Zero",
+  "store": {
+    "summary": "Study your own CSV flashcards offline on the Cardputer Zero.",
+    "description": "Turn a plain CSV into a deck you can study on your Cardputer Zero. Open a deck, reveal the answer and rate how well you remembered it. FlashcardZero brings difficult cards back sooner and saves your progress after each grade, so you can pick up where you left off.\n\nStart with Morse Characters or Master your Cardputer. Copy your own UTF-8 CSVs into ~/decks/ and review them with the built-in keyboard. For Morse practice by ear, see CWTrainerZero in the Store with code CWTZ.\n\nFlashcardZero works offline. All data stays on your device's system microSD card. There are no accounts, telemetry, network requests or cloud sync.\n\nDeveloped for Tartanleaf.com by Greg Weir VA1GW.",
+    "categories": ["Education"],
+    "screenshots": ["screenshots/decks.png", "screenshots/review.png", "screenshots/settings.png"],
+    "icon": "packaging/flashcardzero.png",
+    "license": "MIT",
+    "source_repo": "https://github.com/gregweir/FlashcardZero",
+    "author": {
+      "github": "gregweir",
+      "display_name": "Greg Weir VA1GW"
+    },
+    "share_code": "FCZ0",
+    "permissions": {
+      "camera": false,
+      "microphone": false,
+      "imu": false,
+      "network": false,
+      "additional_hardware": false,
+      "background_service": false,
+      "external_display": false
+    }
+  }
+}

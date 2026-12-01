@@ -1,0 +1,44 @@
+#pragma once
+
+#include "study.hpp"
+
+#include <filesystem>
+
+namespace flashcard {
+
+enum class Reveal { both, space, enter };
+
+struct Settings {
+    int daily_limit = 10;
+    Reveal reveal = Reveal::both;
+};
+
+struct DeckEntry {
+    std::filesystem::path file;
+    Deck deck;
+    DeckState state;
+    std::string error;
+};
+
+class Storage {
+public:
+    explicit Storage(const std::filesystem::path& home);
+    ~Storage();
+    Storage(const Storage&) = delete;
+    Storage& operator=(const Storage&) = delete;
+
+    void install_starters();
+    std::vector<DeckEntry> load_decks() const;
+    DeckState load_state(const std::filesystem::path& deck) const;
+    void save_state(const std::filesystem::path& deck, const DeckState& state) const;
+    Settings load_settings() const;
+    void save_settings(const Settings& settings) const;
+
+private:
+    std::filesystem::path decks_;
+    std::filesystem::path state_;
+    std::filesystem::path config_;
+    int lock_ = -1;
+};
+
+} // namespace flashcard

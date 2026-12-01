@@ -1,0 +1,474 @@
+#include "app.hpp"
+#include "assets.hpp"
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace flashcard {
+namespace {
+
+constexpr std::uint32_t background = 0x13191C;
+constexpr std::uint32_t surface = 0x212B30;
+constexpr std::uint32_t selection = 0x303C40;
+constexpr std::uint32_t accent = 0xFFBE70;
+constexpr std::uint32_t text = 0xF2F6F5;
+constexpr std::uint32_t muted = 0xBED0D3;
+constexpr std::uint32_t danger = 0xFFB0A7;
+constexpr std::array<int, 4> limits{3, 5, 10, 20};
+
+const char* reveal_label(Reveal reveal) {
+    switch (reveal) {
+        case Reveal::space: return "Space";
+        case Reveal::enter: return "Enter";
+        default: return "Space / Enter";
+    }
+}
+
+} // namespace
+
+App::App(const std::filesystem::path& home) : screen_(lv_screen_active()), home_(home), day_(today()) {
+    study_font_ = lv_tiny_ttf_create_data(assets::study_font, assets::study_font_size, 20);
+    text_font_ = lv_tiny_ttf_create_data(assets::study_font, assets::study_font_size, 15);
+    refresh_decks();
+    render();
+}
+
+App::~App() {
+    lv_obj_clean(screen_);
+    if (study_font_) lv_tiny_ttf_destroy(study_font_);
+    if (text_font_) lv_tiny_ttf_destroy(text_font_);
+}
+
+void App::refresh_decks() {
+    try {
+        if (!disk_) disk_ = std::make_unique<Storage>(home_);
+        disk_->install_starters();
+        const auto previous = selected_ < decks_.size() ? decks_[selected_].file : std::filesystem::path{};
+        decks_ = disk_->load_decks();
+        const auto found = std::find_if(decks_.begin(), decks_.end(),
+            [&](const DeckEntry& deck) { return deck.file == previous; });
+        selected_ = found == decks_.end() ? 0 : static_cast<std::size_t>(found - decks_.begin());
+        day_ = today();
+        current_ = nullptr;
+        settings_error_.clear();
+        try {
+            settings_ = disk_->load_settings();
+        } catch (const std::exception& e) {
+            settings_ = {};
+            settings_error_ = e.what();
+        }
+        page_ = Page::decks;
+    } catch (const std::exception& e) {
+        error("Storage", e.what());
+    }
+}
+
+void App::error(std::string name, std::string message) {
+    error_title_ = std::move(name);
+    error_message_ = std::move(message);
+    page_ = Page::error;
+}
+
+int App::new_remaining(const DeckState* replacement) const {
+    int remaining = settings_.daily_limit;
+    for (std::size_t i = 0; i < decks_.size() && remaining > 0; ++i) {
+        const auto& state = i == selected_ && replacement ? *replacement : decks_[i].state;
+        remaining -= introduced_today(state, day_);
+    }
+    return std::max(0, remaining);
+}
+
+void App::open_deck() {
+    if (decks_.empty()) return;
+    auto& entry = decks_[selected_];
+    if (!entry.error.empty()) {
+        error(entry.deck.name, entry.error);
+        return;
+    }
+    day_ = today();
+    auto& state = entry.state;
+    if (state.session.closed) state.session = {};
+    current_ = next_card(entry.deck, state, day_, new_remaining());
+    revealed_ = false;
+    page_ = current_ ? Page::review : Page::summary;
+}
+
+void App::advance(DeckState state) {
+    auto& entry = decks_[selected_];
+    const auto* next = next_card(entry.deck, state, day_, new_remaining(&state));
+    state.session.closed = next == nullptr;
+    try {
+        disk_->save_state(entry.file, state);
+        entry.state = std::move(state);
+        revealed_ = false;
+        current_ = next;
+        page_ = next ? Page::review : Page::summary;
+    } catch (const std::exception& e) {
+        error("Save error", e.what());
+    }
+}
+
+void App::review_key(Key key) {
+    if (key == Key::end || key == Key::back) {
+        page_ = Page::summary;
+    } else if (key == Key::suspend) {
+        page_ = Page::suspend;
+    } else if (!revealed_) {
+        revealed_ = (key == Key::enter && settings_.reveal != Reveal::space) ||
+                    (key == Key::space && settings_.reveal != Reveal::enter);
+    } else if (key >= Key::again && key <= Key::easy) {
+        auto state = decks_[selected_].state;
+        day_ = today();
+        // A session left on screen at midnight still has its current card.
+        record_grade(state, *current_, static_cast<Grade>(1 + static_cast<int>(key) - static_cast<int>(Key::again)), day_);
+        advance(std::move(state));
+    }
+}
+
+void App::change_settings(Key key) {
+    if (key == Key::up || key == Key::down) {
+        settings_row_ = 1 - settings_row_;
+    } else if (key == Key::left || key == Key::right) {
+        const int delta = key == Key::right ? 1 : -1;
+        if (settings_row_ == 0) {
+            const auto pos = std::find(limits.begin(), limits.end(), pending_.daily_limit) - limits.begin();
+            const auto count = static_cast<int>(limits.size());
+            pending_.daily_limit = limits[(pos + delta + count) % count];
+        } else {
+            pending_.reveal = static_cast<Reveal>((static_cast<int>(pending_.reveal) + delta + 3) % 3);
+        }
+    } else if (key == Key::enter) {
+        try {
+            disk_->save_settings(pending_);
+            settings_ = pending_;
+            page_ = Page::decks;
+        } catch (const std::exception& e) {
+            error("Settings save error", e.what());
+        }
+    } else if (key == Key::back) {
+        page_ = Page::decks;
+    }
+}
+
+void App::restore_key(Key key) {
+    auto& entry = decks_[selected_];
+    std::vector<const Card*> cards;
+    for (const auto& card : entry.deck.cards) {
+        const auto saved = entry.state.cards.find(card.id);
+        if (saved != entry.state.cards.end() && saved->second.suspended) cards.push_back(&card);
+    }
+    if (key == Key::back) {
+        page_ = Page::decks;
+    } else if (key == Key::up && restoring_ > 0) {
+        --restoring_;
+    } else if (key == Key::down && restoring_ + 1 < cards.size()) {
+        ++restoring_;
+    } else if (key == Key::enter && !cards.empty()) {
+        auto state = entry.state;
+        state.cards.at(cards[restoring_]->id).suspended = false;
+        try {
+            disk_->save_state(entry.file, state);
+            entry.state = std::move(state);
+            if (restoring_ > 0 && restoring_ == cards.size() - 1) --restoring_;
+            if (cards.size() == 1) page_ = Page::decks;
+        } catch (const std::exception& e) {
+            error("Save error", e.what());
+        }
+    }
+}
+
+void App::key(Key key) {
+    if (key == Key::none) return;
+    if (key == Key::home) {
+        running_ = false;
+        return;
+    }
+    if (key == Key::help) {
+        help_ = !help_;
+        render();
+        return;
+    }
+    if (help_) {
+        if (key == Key::back) {
+            help_ = false;
+            render();
+        } else if (scroll_ && (key == Key::up || key == Key::down)) {
+            lv_obj_scroll_by(scroll_, 0, key == Key::up ? 29 : -29, LV_ANIM_OFF);
+        }
+        return;
+    }
+    if (scroll_ && (key == Key::up || key == Key::down) &&
+        page_ != Page::settings && page_ != Page::decks && page_ != Page::restore) {
+        lv_obj_scroll_by(scroll_, 0, key == Key::up ? 29 : -29, LV_ANIM_OFF);
+        return;
+    }
+
+    switch (page_) {
+        case Page::decks:
+            if (key == Key::up && selected_ > 0) --selected_;
+            else if (key == Key::down && selected_ + 1 < decks_.size()) ++selected_;
+            else if (key == Key::enter) open_deck();
+            else if (key == Key::info) page_ = Page::info;
+            else if (key == Key::quit) running_ = false;
+            else if (key == Key::settings) {
+                if (!settings_error_.empty()) error("Settings", settings_error_);
+                else {
+                    pending_ = settings_;
+                    settings_row_ = 0;
+                    page_ = Page::settings;
+                }
+            } else if (key == Key::restore && !decks_.empty() && decks_[selected_].error.empty()) {
+                restoring_ = 0;
+                page_ = Page::restore;
+            }
+            break;
+        case Page::review:
+            review_key(key);
+            break;
+        case Page::suspend:
+            if (key == Key::yes) {
+                auto state = decks_[selected_].state;
+                suspend_card(state, *current_);
+                day_ = today();
+                advance(std::move(state));
+            } else if (key == Key::back) {
+                page_ = Page::review;
+            }
+            break;
+        case Page::settings:
+            change_settings(key);
+            break;
+        case Page::restore:
+            restore_key(key);
+            break;
+        case Page::info:
+        case Page::summary:
+        case Page::error:
+            if (key == Key::enter || key == Key::back) refresh_decks();
+            else if (key == Key::quit && page_ == Page::error) running_ = false;
+            break;
+    }
+    render();
+}
+
+lv_obj_t* App::label(lv_obj_t* parent, const std::string& content, int x, int y, int width,
+                     const lv_font_t* font, std::uint32_t color) const {
+    auto* obj = lv_label_create(parent);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_width(obj, width);
+    lv_obj_set_style_text_font(obj, font, 0);
+    lv_obj_set_style_text_color(obj, lv_color_hex(color), 0);
+    lv_label_set_text(obj, content.c_str());
+    return obj;
+}
+
+lv_obj_t* App::panel(int x, int y, int width, int height, std::uint32_t color) const {
+    auto* obj = lv_obj_create(screen_);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, width, height);
+    lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(obj, 7, 0);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    return obj;
+}
+
+void App::title(const std::string& name, const std::string& detail) {
+    const auto& font = text_font_ ? *text_font_ : lv_font_montserrat_16;
+    auto* heading = label(screen_, name, 10, detail.empty() ? 7 : 10, detail.empty() ? 300 : 225,
+                          detail.empty() ? &lv_font_montserrat_20 : &font, text);
+    lv_obj_set_height(heading, detail.empty() ? 25 : 19);
+    lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
+    if (!detail.empty()) {
+        auto* count = label(screen_, detail, 237, 10, 73, &lv_font_montserrat_14, muted);
+        lv_obj_set_style_text_align(count, LV_TEXT_ALIGN_RIGHT, 0);
+    }
+}
+
+void App::footer(const std::string& text_line) {
+    label(screen_, text_line, 10, 150, 302, &lv_font_montserrat_14, muted);
+}
+
+void App::body(const std::string& content, int y, const lv_font_t* font) {
+    scroll_ = panel(8, y, 304, 142 - y, surface);
+    lv_obj_add_flag(scroll_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(scroll_, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(scroll_, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_bg_color(scroll_, lv_color_hex(accent), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(scroll_, LV_OPA_COVER, LV_PART_SCROLLBAR);
+    lv_obj_set_style_width(scroll_, 3, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(scroll_, 3, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_bottom(scroll_, 8, 0);
+    if (!font) font = text_font_ ? text_font_ : &lv_font_montserrat_16;
+    auto* content_label = label(scroll_, content, 10, 6, 280, font, text);
+    lv_obj_set_style_text_line_space(content_label, 3, 0);
+}
+
+void App::render_list() {
+    title("FlashcardZero");
+    if (decks_.empty()) {
+        body("No decks in ~/decks/.\nPress N for help adding a CSV.");
+    } else {
+        const auto first = (selected_ / 2) * 2;
+        for (std::size_t i = first; i < std::min(first + 2, decks_.size()); ++i) {
+            const auto& entry = decks_[i];
+            auto* row = panel(8, 36 + 54 * (i - first), 304, 50, i == selected_ ? selection : surface);
+            if (i == selected_) {
+                lv_obj_set_style_border_color(row, lv_color_hex(accent), 0);
+                lv_obj_set_style_border_width(row, 1, 0);
+            }
+            auto* name = label(row, entry.deck.name, 9, 3, 282,
+                               text_font_ ? text_font_ : &lv_font_montserrat_16, i == selected_ ? accent : text);
+            lv_obj_set_height(name, 19);
+            lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+            const auto counts = summarize(entry.deck, entry.state, day_);
+            const auto summary = entry.error.empty()
+                ? std::to_string(counts.due) + " due / " + std::to_string(counts.fresh) + " new / " +
+                    std::to_string(entry.deck.cards.size()) + " total"
+                : "Open to see deck error";
+            label(row, summary, 9, 26, 282, &lv_font_montserrat_14, entry.error.empty() ? muted : danger);
+        }
+        auto* index = label(screen_, std::to_string(selected_ + 1) + "/" + std::to_string(decks_.size()),
+                            240, 11, 70, &lv_font_montserrat_14, muted);
+        lv_obj_set_style_text_align(index, LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    footer("Enter Open  N Add  Fn+1 Setup  Q Quit");
+}
+
+void App::render_review() {
+    const auto& entry = decks_[selected_];
+    const int done = entry.state.session.done();
+    const auto counts = summarize(entry.deck, entry.state, day_);
+    const int remaining = static_cast<int>(counts.due + std::min(counts.fresh, static_cast<std::size_t>(new_remaining())));
+    const int total = std::min(session_limit, done + std::max(1, remaining));
+    title(entry.deck.name, std::to_string(done) + " / " + std::to_string(total));
+    auto* progress = lv_bar_create(screen_);
+    lv_obj_set_pos(progress, 9, 31);
+    lv_obj_set_size(progress, 302, 5);
+    lv_obj_set_style_bg_color(progress, lv_color_hex(selection), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(progress, lv_color_hex(accent), LV_PART_INDICATOR);
+    lv_bar_set_range(progress, 0, total);
+    lv_bar_set_value(progress, done, LV_ANIM_OFF);
+    label(screen_, revealed_ ? "ANSWER" : "QUESTION", 12, 44, 290, &lv_font_montserrat_14, accent);
+    body(revealed_ ? current_->back : current_->front, 64,
+         study_font_ ? study_font_ : &lv_font_montserrat_20);
+    if (revealed_) footer("1 Again    2 Hard    3 Good    4 Easy");
+    else footer(std::string(reveal_label(settings_.reveal)) + " Reveal    S Suspend    X End");
+}
+
+void App::render_settings() {
+    title("Settings");
+    const auto row = [&](int index, const std::string& name, const std::string& value) {
+        auto* box = panel(8, 39 + index * 51, 304, 45, index == settings_row_ ? selection : surface);
+        label(box, name, 10, 13, 161, &lv_font_montserrat_14, text);
+        auto* choice = label(box, value, 169, 13, 124, &lv_font_montserrat_14, accent);
+        lv_obj_set_style_text_align(choice, LV_TEXT_ALIGN_RIGHT, 0);
+    };
+    row(0, "New cards per day", "<  " + std::to_string(pending_.daily_limit) + "  >");
+    row(1, "Reveal key", "< " + std::string(reveal_label(pending_.reveal)) + " >");
+    footer("Arrows Adjust     Enter Save     Esc Back");
+}
+
+void App::render_help() {
+    title("Keyboard help");
+    switch (page_) {
+        case Page::decks:
+            body("Fn+F / Fn+X   Move through decks\nEnter  Open    N  Add a deck\n"
+                 "Fn+1  Settings    U  Restore cards\nQ or hold Esc   Return to HOME");
+            break;
+        case Page::review:
+            body(std::string(reveal_label(settings_.reveal)) + "   Reveal the answer\n"
+                 "1 Again  2 Hard  3 Good  4 Easy\nS  Suspend    X  End and resume later\n"
+                 "Fn+F / Fn+X   Scroll the card");
+            break;
+        case Page::settings:
+            body("Fn+F / Fn+X   Select a setting\nFn+Z / Fn+C   Change its value\n"
+                 "Enter   Save\nEsc   Cancel");
+            break;
+        default:
+            body("Fn+F / Fn+X   Scroll text\nEsc   Close this help\nHold Esc   Return to HOME");
+            break;
+    }
+    footer("Fn+H or Esc Close");
+}
+
+void App::render() {
+    lv_obj_clean(screen_);
+    scroll_ = nullptr;
+    lv_obj_remove_flag(screen_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_opa(screen_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(screen_, lv_color_hex(background), 0);
+    if (help_) {
+        render_help();
+        return;
+    }
+    switch (page_) {
+        case Page::decks:
+            render_list();
+            break;
+        case Page::review:
+            render_review();
+            break;
+        case Page::settings:
+            render_settings();
+            break;
+        case Page::info:
+            title("Add a deck");
+            body("Save a UTF-8 CSV in ~/decks/.\nOne front,back[,tags] per line.\n"
+                 "From your computer with SSH set up:\nscp deck.csv zero:~/decks/\n"
+                 "For Morse by ear: CWTrainerZero, Store code CWTZ.");
+            footer("Enter Reload decks    Esc Back");
+            break;
+        case Page::suspend:
+            title("Suspend this card?");
+            body("This card will stay out of review. Press U from the deck list to restore it.");
+            footer("Y Suspend     Esc Cancel");
+            break;
+        case Page::restore: {
+            const auto& entry = decks_[selected_];
+            const auto count = summarize(entry.deck, entry.state, day_).suspended;
+            title("Restore suspended", count == 0 ? "" : std::to_string(restoring_ + 1) + " / " + std::to_string(count));
+            if (count == 0) {
+                body("This deck has no suspended cards.");
+                footer("Esc Back");
+                break;
+            }
+            std::size_t index = 0;
+            for (const auto& card : entry.deck.cards) {
+                const auto saved = entry.state.cards.find(card.id);
+                if (saved != entry.state.cards.end() && saved->second.suspended && index++ == restoring_) {
+                    body(card.front);
+                    break;
+                }
+            }
+            footer("Arrows Select   Enter Restore   Esc Back");
+            break;
+        }
+        case Page::summary: {
+            const auto& entry = decks_[selected_];
+            const auto& session = entry.state.session;
+            const auto counts = summarize(entry.deck, entry.state, day_);
+            const auto accuracy = session.graded ? std::to_string(100 * session.correct / session.graded) + "%" : "—";
+            std::string due = "No reviews scheduled";
+            if (counts.due || (counts.fresh && new_remaining() > 0)) due = "Today";
+            else if (counts.fresh && (counts.next_due < 0 || day_ + 1 < counts.next_due)) due = date_string(day_ + 1);
+            else if (counts.next_due >= 0) due = date_string(counts.next_due);
+            title(session.closed || !current_ ? "Review summary" : "Session paused");
+            auto details = "Cards graded    " + std::to_string(session.graded) + "\nAccuracy         " + accuracy +
+                           "\nNext due         " + due;
+            if (session.suspended) details += "\nSuspended      " + std::to_string(session.suspended);
+            body(details);
+            footer("Enter Deck list");
+            break;
+        }
+        case Page::error:
+            title(error_title_);
+            body(error_message_);
+            footer("Enter Reload    Q Quit");
+            break;
+    }
+}
+
+} // namespace flashcard

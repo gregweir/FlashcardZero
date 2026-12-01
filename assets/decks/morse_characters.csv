@@ -1,0 +1,42 @@
+# deckname=Morse Characters # reversed=0
+# For practice by ear, find CWTrainerZero in the Cardputer Zero Store with code CWTZ.
+.-,A (Alfa),letter
+-...,B (Bravo),letter
+-.-.,C (Charlie),letter
+-..,D (Delta),letter
+.,E (Echo),letter
+..-.,F (Foxtrot),letter
+--.,G (Golf),letter
+....,H (Hotel),letter
+..,I (India),letter
+.---,J (Juliett),letter
+-.-,K (Kilo),letter
+.-..,L (Lima),letter
+--,M (Mike),letter
+-.,N (November),letter
+---,O (Oscar),letter
+.--.,P (Papa),letter
+--.-,Q (Quebec),letter
+.-.,R (Romeo),letter
+...,S (Sierra),letter
+-,T (Tango),letter
+..-,U (Uniform),letter
+...-,V (Victor),letter
+.--,W (Whiskey),letter
+-..-,X (X-ray),letter
+-.--,Y (Yankee),letter
+--..,Z (Zulu),letter
+-----,0 (zero),digit
+.----,1 (one),digit
+..---,2 (two),digit
+...--,3 (three),digit
+....-,4 (four),digit
+.....,5 (five),digit
+-....,6 (six),digit
+--...,7 (seven),digit
+---..,8 (eight),digit
+----.,9 (nine),digit
+.-.-.-,Period (full stop),punctuation
+--..--,Comma,punctuation
+..--..,Question mark,punctuation
+-..-.,Slash,punctuation

@@ -1,0 +1,13 @@
+#include "assets.hpp"
+
+namespace flashcard::assets {
+
+const std::string_view morse_deck = R"deck(@MORSE_CSV@)deck";
+const std::string_view basics_deck = R"deck(@BASICS_CSV@)deck";
+
+const unsigned char study_font[] = {
+@FONT_BYTES@
+};
+const std::size_t study_font_size = sizeof(study_font);
+
+} // namespace flashcard::assets
