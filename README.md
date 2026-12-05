@@ -1,5 +1,9 @@
 # FlashcardZero
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform: Cardputer Zero ARM64](https://img.shields.io/badge/platform-Cardputer%20Zero%20ARM64-234b68.svg)](https://docs.m5stack.com/en/CardputerZero)
+[![Build and test](https://github.com/gregweir/FlashcardZero/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/gregweir/FlashcardZero/actions/workflows/build.yml)
+
 Study your own flashcards on the M5Stack Cardputer Zero. Open a deck, try to recall the answer, reveal it and use the number keys to grade yourself. Cards you find difficult come back sooner.
 
 FlashcardZero works offline. Decks, review progress and settings stay on the Zero's system microSD card. The app makes no network requests and has no accounts, telemetry or cloud sync. It uses the built-in keyboard and display on C154, C154-V1 and C155 Lite. The Lite needs a microSD card with the Zero system image.
