@@ -61,6 +61,7 @@ int main() {
             while (app.running()) {
                 lv_timer_handler();
                 keyboard.dispatch(app);
+                app.update();
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
         } else {

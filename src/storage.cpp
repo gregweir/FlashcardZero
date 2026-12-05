@@ -14,6 +14,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <system_error>
+#include <tuple>
 #include <unistd.h>
 
 namespace flashcard {
@@ -206,7 +207,7 @@ std::vector<DeckEntry> Storage::load_decks() const {
             return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
         });
         if (extension != ".csv" || fs::is_directory(file.symlink_status())) continue;
-        DeckEntry entry{file.path(), {}, {}, {}};
+        DeckEntry entry{file.path(), {}, {}, {}, {}};
         const auto name = entry.file.filename().string();
         entry.deck.name = valid_utf8(name) ? name : "Unnamed CSV";
         try {
@@ -214,7 +215,8 @@ std::vector<DeckEntry> Storage::load_decks() const {
             entry.state = load_state(entry.file);
             const auto content = read_file(entry.file, max_deck_bytes);
             if (!content) continue;
-            entry.deck = parse_deck(name, *content);
+            entry.deck = parse_deck(name, *content, true);
+            entry.csv = std::move(*content);
         } catch (const std::exception& e) {
             entry.error = e.what();
         }
@@ -226,6 +228,59 @@ std::vector<DeckEntry> Storage::load_decks() const {
 
 namespace {
 
+Session read_session(const Json& value) {
+    Session session;
+    session.graded = saved_integer(value.at("graded"), 0, session_limit);
+    session.correct = saved_integer(value.at("correct"), 0, session.graded);
+    session.suspended = saved_integer(value.at("suspended"), 0, session_limit - session.graded);
+    session.closed = value.at("closed").get<bool>();
+    return session;
+}
+
+CardState read_card(const Json& value, std::uint64_t sequence) {
+    CardState card;
+    card.ease = saved_integer(value.at("ease_percent"), 130, 350);
+    card.interval = saved_integer(value.at("interval_days"), 0, maximum_interval);
+    card.last_review = saved_integer(value.at("last_review"), 0, sequence);
+    card.suspended = value.at("suspended").get<bool>();
+    if (!value.at("introduced").is_null()) {
+        card.introduced = parse_date(value.at("introduced").get<std::string>());
+        card.due_day = parse_date(value.at("due_date").get<std::string>());
+    }
+    return card;
+}
+
+Json session_json(const Session& session) {
+    return {{"graded", session.graded}, {"correct", session.correct},
+            {"suspended", session.suspended}, {"closed", session.closed}};
+}
+
+Json card_json(const CardState& card) {
+    return {{"ease_percent", card.ease}, {"interval_days", card.interval},
+            {"due_date", card.introduced < 0 ? Json(nullptr) : Json(date_string(card.due_day))},
+            {"introduced", card.introduced < 0 ? Json(nullptr) : Json(date_string(card.introduced))},
+            {"last_review", card.last_review}, {"suspended", card.suspended}};
+}
+
+std::optional<GradeUndo> read_undo(const Json& value, const DeckState& state) {
+    try {
+        GradeUndo undo{value.at("card_id").get<std::string>(), {}, read_session(value.at("previous_session"))};
+        undo.standalone_session = value.value("standalone_session", true);
+        const auto card = state.cards.find(undo.card_id);
+        if (card == state.cards.end() || state.review_sequence == 0 ||
+            card->second.last_review != state.review_sequence) return std::nullopt;
+        if (undo.standalone_session && (undo.previous_session.closed ||
+            undo.previous_session.graded + 1 != state.session.graded ||
+            undo.previous_session.suspended != state.session.suspended)) return std::nullopt;
+        const auto& previous = value.at("previous_card");
+        if (!previous.is_null()) undo.previous_card = read_card(previous, state.review_sequence - 1);
+        return undo;
+    } catch (const std::exception&) {
+        // A damaged undo record should not prevent access to saved progress.
+        return std::nullopt;
+    }
+}
+
 DeckState read_state(const fs::path& path, const fs::path& relative) {
     if (relative.has_parent_path() && !fs::is_directory(fs::symlink_status(path.parent_path()))) return {};
     const auto data = read_file(path, max_state_bytes);
@@ -235,25 +290,23 @@ DeckState read_state(const fs::path& path, const fs::path& relative) {
         DeckState state;
         state.review_sequence = saved_integer(json.at("review_sequence"), 0,
                                               std::numeric_limits<std::uint64_t>::max() - 1);
-        const auto& session = json.at("session");
-        state.session.graded = saved_integer(session.at("graded"), 0, session_limit);
-        state.session.correct = saved_integer(session.at("correct"), 0, state.session.graded);
-        state.session.suspended = saved_integer(session.at("suspended"), 0, session_limit - state.session.graded);
-        state.session.closed = session.at("closed").get<bool>();
+        state.session = read_session(json.at("session"));
         const auto& cards = json.at("cards");
         if (!cards.is_object()) throw std::runtime_error("Expected a card map.");
         for (auto card = cards.begin(); card != cards.end(); ++card) {
-            const auto& value = card.value();
-            CardState saved;
-            saved.ease = saved_integer(value.at("ease_percent"), 130, 350);
-            saved.interval = saved_integer(value.at("interval_days"), 0, maximum_interval);
-            saved.last_review = saved_integer(value.at("last_review"), 0, state.review_sequence);
-            saved.suspended = value.at("suspended").get<bool>();
-            if (!value.at("introduced").is_null()) {
-                saved.introduced = parse_date(value.at("introduced").get<std::string>());
-                saved.due_day = parse_date(value.at("due_date").get<std::string>());
+            state.cards.emplace(card.key(), read_card(card.value(), state.review_sequence));
+        }
+        if (const auto record = json.find("last_grade"); record != json.end()) state.last_grade = read_undo(*record, state);
+        if (const auto history = json.find("history"); history != json.end()) {
+            if (!history->is_array()) throw std::runtime_error("Invalid review history.");
+            std::uint64_t last_sequence = 0;
+            for (const auto& value : *history) {
+                last_sequence = saved_integer(value.at("sequence"), last_sequence + 1, state.review_sequence);
+                state.history.push_back({parse_date(value.at("date").get<std::string>()),
+                    value.at("deck_file").get<std::string>(), value.at("deck").get<std::string>(),
+                    value.at("front").get<std::string>(), static_cast<Grade>(saved_integer(value.at("grade"), 1, 4)),
+                    last_sequence});
             }
-            state.cards.emplace(card.key(), saved);
         }
         return state;
     } catch (const std::exception&) {
@@ -300,19 +353,136 @@ std::map<int, int> Storage::unlisted_introductions(const std::vector<DeckEntry>&
 void Storage::save_state(const fs::path& deck, const DeckState& state) const {
     Json cards = Json::object();
     for (const auto& [id, value] : state.cards) {
-        cards[id] = {{"ease_percent", value.ease}, {"interval_days", value.interval},
-                     {"due_date", value.introduced < 0 ? Json(nullptr) : Json(date_string(value.due_day))},
-                     {"introduced", value.introduced < 0 ? Json(nullptr) : Json(date_string(value.introduced))},
-                     {"last_review", value.last_review}, {"suspended", value.suspended}};
+        cards[id] = card_json(value);
     }
-    const Json json = {{"version", 1}, {"cards", std::move(cards)}, {"review_sequence", state.review_sequence},
-                       {"session", {{"graded", state.session.graded}, {"correct", state.session.correct},
-                                    {"suspended", state.session.suspended}, {"closed", state.session.closed}}}};
+    Json json = {{"version", 1}, {"cards", std::move(cards)}, {"review_sequence", state.review_sequence},
+                 {"session", session_json(state.session)}};
+    if (state.last_grade) {
+        const auto& undo = *state.last_grade;
+        json["last_grade"] = {{"card_id", undo.card_id},
+                              {"previous_card", undo.previous_card ? card_json(*undo.previous_card) : Json(nullptr)},
+                              {"previous_session", session_json(undo.previous_session)},
+                              {"standalone_session", undo.standalone_session}};
+    }
+    if (!state.history.empty()) {
+        auto& history = json["history"] = Json::array();
+        for (const auto& event : state.history) {
+            history.push_back({{"date", date_string(event.day)}, {"deck_file", event.deck_file},
+                               {"deck", event.deck_name}, {"front", event.front},
+                               {"grade", static_cast<int>(event.grade)}, {"sequence", event.sequence}});
+        }
+    }
     auto text = json.dump(2) + '\n';
     if (text.size() > max_state_bytes) throw std::runtime_error("Progress file is too large to save.");
     const auto path = state_ / state_filename(deck);
     if (path.parent_path() != state_) ensure_directory(path.parent_path());
     atomic_write(path, text);
+}
+
+std::vector<ReviewEvent> Storage::study_history() const {
+    std::vector<ReviewEvent> history;
+    for (const auto& folder : {state_, state_ / ".variants"}) {
+        if (!fs::is_directory(fs::symlink_status(folder))) continue;
+        for (const auto& entry : fs::directory_iterator(folder)) {
+            const auto relative = entry.path().lexically_relative(state_);
+            if (relative.extension() != ".json" || !fs::is_regular_file(entry.symlink_status())) continue;
+            auto state = read_state(entry.path(), relative);
+            for (auto& event : state.history) history.push_back(std::move(event));
+        }
+    }
+    std::stable_sort(history.begin(), history.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.day, a.deck_file, a.sequence) < std::tie(b.day, b.deck_file, b.sequence);
+    });
+    return history;
+}
+
+void Storage::save_stats(const StudyActivity& activity) const {
+    Json days = Json::object();
+    for (const auto& [day, entries] : activity) {
+        auto& decks = days[date_string(day)] = Json::object();
+        for (const auto& [file, deck] : entries) {
+            decks[file] = {{"deck", deck.name}, {"again", deck.grades[0]}, {"hard", deck.grades[1]},
+                           {"good", deck.grades[2]}, {"easy", deck.grades[3]}};
+        }
+    }
+    const Json stats = {{"version", 1}, {"days", std::move(days)}};
+    atomic_write(config_ / "stats.json", stats.dump(2) + '\n');
+}
+
+std::size_t Storage::export_history() const {
+    const auto history = study_history();
+    std::string csv = "date,deck,front,grade\n";
+    const auto quote = [&](std::string_view value) {
+        csv += '"';
+        for (const auto c : value) {
+            if (c == '"') csv += '"';
+            csv += c;
+        }
+        csv += '"';
+    };
+    for (const auto& event : history) {
+        csv += date_string(event.day) + ',';
+        quote(event.deck_name);
+        csv += ',';
+        quote(event.front);
+        csv += ',' + std::to_string(static_cast<int>(event.grade)) + '\n';
+    }
+    const auto folder = decks_ / ".stats";
+    ensure_directory(folder);
+    atomic_write(folder / "export.csv", csv);
+    return history.size();
+}
+
+void Storage::edit_deck(DeckEntry& entry, std::optional<std::size_t> row,
+                        std::optional<CsvCardFields> replacement) const {
+    if (entry.file.parent_path() != decks_) throw std::runtime_error("Deck must be in ~/decks/.");
+    const auto current = read_file(entry.file, max_deck_bytes);
+    if (!current || *current != entry.csv) throw std::runtime_error("Deck changed on disk. Reload it before editing.");
+    if (replacement) {
+        const auto original = std::find_if(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& card) {
+            return row && *row == card.source_line && !card.reversed;
+        });
+        const bool changed = original == entry.deck.cards.end() ||
+            original->front != replacement->front || original->back != replacement->back;
+        if (changed && std::any_of(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& card) {
+            return (!row || *row != card.source_line) && card.front == replacement->front && card.back == replacement->back;
+        })) throw std::runtime_error("That question and answer already exist.");
+    }
+    auto text = rewrite_csv_card(*current, row, replacement);
+    if (text.size() > max_deck_bytes) throw std::runtime_error("Deck is too large.");
+    auto deck = parse_deck(entry.file.filename().string(), text, true);
+
+    // A newly introduced pair needs a fresh schedule even if it was used in this file long ago.
+    auto state = entry.state;
+    bool reset = false;
+    if (replacement) {
+        for (const auto& card : deck.cards) {
+            if (!state.cards.count(card.id)) continue;
+            const auto same = std::find_if(entry.deck.cards.begin(), entry.deck.cards.end(), [&](const Card& old) {
+                return old.id == card.id;
+            });
+            if (same == entry.deck.cards.end()) {
+                if (state.last_grade && state.last_grade->card_id == card.id) state.last_grade.reset();
+                auto& retired = state.cards.at(card.id);
+                // Keep today's quota on an inactive key when it was already spent.
+                if (retired.introduced == today()) {
+                    state.cards.emplace(card.id + '\n' + std::to_string(state.review_sequence), retired);
+                }
+                state.cards.erase(card.id);
+                reset = true;
+            }
+        }
+    }
+    if (reset) save_state(entry.file, state);
+    try {
+        atomic_write(entry.file, text);
+    } catch (...) {
+        if (reset && read_file(entry.file, max_deck_bytes) == current) save_state(entry.file, entry.state);
+        throw;
+    }
+    if (reset) entry.state = std::move(state);
+    entry.csv = std::move(text);
+    entry.deck = std::move(deck);
 }
 
 Settings Storage::load_settings() const {
@@ -322,11 +492,13 @@ Settings Storage::load_settings() const {
         const auto json = read_json(*data);
         const auto limit = saved_integer(json.at("new_cards_per_day"), 3, 20);
         if (limit != 3 && limit != 5 && limit != 10 && limit != 20) throw std::runtime_error("Invalid daily limit.");
+        const auto wpm = json.contains("morse_wpm") ? saved_integer(json.at("morse_wpm"), 5, 18) : 15;
+        Settings settings{static_cast<int>(limit), Reveal::both, static_cast<int>(wpm)};
         const auto key = json.at("reveal_key").get<std::string>();
-        if (key == "space") return {static_cast<int>(limit), Reveal::space};
-        if (key == "enter") return {static_cast<int>(limit), Reveal::enter};
-        if (key == "both") return {static_cast<int>(limit), Reveal::both};
-        throw std::runtime_error("Invalid reveal key.");
+        if (key == "space") settings.reveal = Reveal::space;
+        else if (key == "enter") settings.reveal = Reveal::enter;
+        else if (key != "both") throw std::runtime_error("Invalid reveal key.");
+        return settings;
     } catch (const std::exception&) {
         throw std::runtime_error("Settings file is unreadable. Check ~/.config/flashcardzero/settings.json.");
     }
@@ -334,7 +506,7 @@ Settings Storage::load_settings() const {
 
 void Storage::save_settings(const Settings& settings) const {
     const Json json = {{"version", 1}, {"new_cards_per_day", settings.daily_limit},
-                       {"reveal_key", reveal_name(settings.reveal)}};
+                       {"reveal_key", reveal_name(settings.reveal)}, {"morse_wpm", settings.morse_wpm}};
     atomic_write(config_ / "settings.json", json.dump(2) + '\n');
 }
 

@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <numeric>
 #include <optional>
-#include <set>
 #include <stdexcept>
 
 namespace flashcard {
@@ -92,17 +92,26 @@ bool valid_utf8(std::string_view text) {
     return true;
 }
 
-Deck parse_deck(std::string_view filename, std::string_view csv) {
+Deck parse_deck(std::string_view filename, std::string_view csv, bool allow_empty) {
     if (!valid_utf8(csv)) throw std::runtime_error("Save this file as UTF-8 text.");
     if (csv.substr(0, 3) == "\xef\xbb\xbf") csv.remove_prefix(3);
     Deck deck{std::string(filename.substr(0, filename.find_last_of('.'))), {}};
     bool reversed = false;
+    bool morse_deck = false;
     bool in_header = true;
-    std::set<std::string> seen;
-    const auto add = [&](const std::string& front, const std::string& back) {
+    std::map<std::string, std::size_t> seen;
+    const auto add = [&](const std::string& front, const std::string& back, const std::vector<std::string>& tags,
+                         std::size_t line, bool reverse, const std::string& source_tags, bool morse) {
         // A literal newline cannot occur inside a field, so the pair is unambiguous.
         auto id = front + '\n' + back;
-        if (seen.insert(id).second) deck.cards.push_back({front, back, std::move(id)});
+        const auto [entry, inserted] = seen.try_emplace(id, deck.cards.size());
+        if (inserted) {
+            deck.cards.push_back({front, back, std::move(id), tags, line, reverse, source_tags, morse});
+        } else {
+            auto& existing = deck.cards[entry->second];
+            existing.morse = existing.morse || morse;
+            for (const auto& tag : tags) if (!has_tag(existing, tag)) existing.tags.push_back(tag);
+        }
     };
     for (int line_number = 1; !csv.empty(); ++line_number) {
         auto line = take(csv, '\n');
@@ -120,6 +129,8 @@ Deck parse_deck(std::string_view filename, std::string_view csv) {
                             deck.name = name;
                         } else if (entry.substr(0, 9) == "reversed=") {
                             reversed = reversal(trim(entry.substr(9)));
+                        } else if (entry == "type=morse") {
+                            morse_deck = true;
                         }
                     }
                 }
@@ -137,20 +148,28 @@ Deck parse_deck(std::string_view filename, std::string_view csv) {
                 throw std::runtime_error("keep each card on one line");
             }
             bool reverse_row = reversed;
+            bool morse = morse_deck;
+            std::vector<std::string> card_tags;
             if (row.size() == 3) {
                 std::string_view tags = row[2];
                 while (!tags.empty()) {
                     const auto tag = trim(take(tags, ';'));
                     if (tag.substr(0, 9) == "reversed=") reverse_row = reversal(tag.substr(9));
+                    else if (tag == "morse=1") morse = true;
+                    else if (!tag.empty() &&
+                             std::find(card_tags.begin(), card_tags.end(), tag) == card_tags.end()) {
+                        card_tags.emplace_back(tag);
+                    }
                 }
             }
-            add(row[0], row[1]);
-            if (reverse_row) add(row[1], row[0]);
+            const std::string source_tags = row.size() == 3 ? row[2] : std::string{};
+            add(row[0], row[1], card_tags, line_number, false, source_tags, morse);
+            if (reverse_row) add(row[1], row[0], card_tags, line_number, true, source_tags, morse);
         } catch (const std::runtime_error& e) {
             throw std::runtime_error("CSV line " + std::to_string(line_number) + ": " + e.what());
         }
     }
-    if (deck.cards.empty()) throw std::runtime_error("This deck has no cards.");
+    if (deck.cards.empty() && !allow_empty) throw std::runtime_error("This deck has no cards.");
     return deck;
 }
 
@@ -180,9 +199,14 @@ int parse_date(const std::string& value) {
     return day;
 }
 
-Counts summarize(const Deck& deck, const DeckState& state, int day) {
+bool has_tag(const Card& card, std::string_view tag) {
+    return tag.empty() || std::find(card.tags.begin(), card.tags.end(), tag) != card.tags.end();
+}
+
+Counts summarize(const Deck& deck, const DeckState& state, int day, std::string_view tag) {
     Counts counts;
     for (const auto& card : deck.cards) {
+        if (!has_tag(card, tag)) continue;
         const auto it = state.cards.find(card.id);
         if (it != state.cards.end() && it->second.suspended) {
             ++counts.suspended;
@@ -202,14 +226,16 @@ int introduced_today(const DeckState& state, int day) {
         [day](const auto& entry) { return entry.second.introduced == day; }));
 }
 
-const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining) {
-    if (state.session.done() >= session_limit) return nullptr;
+const Card* next_card(const Deck& deck, const DeckState& state, int day, int new_remaining,
+                      bool respect_session_limit, std::string_view tag) {
+    if (respect_session_limit && state.session.done() >= session_limit) return nullptr;
     const Card* due = nullptr;
     const Card* fresh = nullptr;
     const Card* retry = nullptr;
     int earliest = 0;
     std::uint64_t oldest_review = 0;
     for (const auto& card : deck.cards) {
+        if (!has_tag(card, tag)) continue;
         const auto it = state.cards.find(card.id);
         if (it != state.cards.end() && it->second.suspended) continue;
         if (it == state.cards.end() || it->second.introduced < 0) {
@@ -234,7 +260,9 @@ const Card* next_card(const Deck& deck, const DeckState& state, int day, int new
 }
 
 void record_grade(DeckState& state, const Card& card, Grade grade, int day) {
-    auto& saved = state.cards[card.id];
+    const auto [entry, inserted] = state.cards.try_emplace(card.id);
+    auto& saved = entry->second;
+    state.last_grade = GradeUndo{card.id, inserted ? std::optional<CardState>{} : saved, state.session};
     if (saved.introduced < 0) saved.introduced = day;
     const int prior = saved.interval;
     switch (grade) {
@@ -262,9 +290,34 @@ void record_grade(DeckState& state, const Card& card, Grade grade, int day) {
     if (grade != Grade::again) ++state.session.correct;
 }
 
+void undo_grade(DeckState& state) {
+    if (!state.last_grade) return;
+    if (!state.history.empty() && state.history.back().sequence == state.review_sequence) state.history.pop_back();
+    const auto& undo = *state.last_grade;
+    if (undo.previous_card) state.cards.insert_or_assign(undo.card_id, *undo.previous_card);
+    else state.cards.erase(undo.card_id);
+    if (undo.standalone_session) state.session = undo.previous_session;
+    state.last_grade.reset();
+}
+
+int DeckActivity::total() const {
+    return std::accumulate(grades.begin(), grades.end(), 0);
+}
+
+StudyActivity summarize_history(const std::vector<ReviewEvent>& history) {
+    StudyActivity result;
+    for (const auto& event : history) {
+        auto& deck = result[event.day][event.deck_file];
+        deck.name = event.deck_name;
+        ++deck.grades.at(static_cast<std::size_t>(event.grade) - 1);
+    }
+    return result;
+}
+
 void suspend_card(DeckState& state, const Card& card) {
     state.cards[card.id].suspended = true;
     ++state.session.suspended;
+    state.last_grade.reset();
 }
 
 } // namespace flashcard

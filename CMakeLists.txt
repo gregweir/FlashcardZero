@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.22)
-project(flashcardzero VERSION 0.1.0 LANGUAGES C CXX ASM)
+project(flashcardzero VERSION 0.2.1 LANGUAGES C CXX ASM)
 
 option(USE_DESKTOP "Build the SDL2 desktop preview" ON)
 set(APP_FRAMEBUFFER_DEVICE "/dev/fb0" CACHE STRING "Linux framebuffer")
@@ -49,12 +49,12 @@ configure_file(src/fonts.S.in generated/fonts.S @ONLY)
 set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S" PROPERTY
     OBJECT_DEPENDS "${STUDY_FONT};${CJK_FONT}")
 
-add_library(study STATIC src/study.cpp src/storage.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/assets.cpp")
+add_library(study STATIC src/study.cpp src/storage.cpp src/csv_edit.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/assets.cpp")
 target_include_directories(study PUBLIC src)
 target_link_libraries(study PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(study_view STATIC src/app.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S")
-target_link_libraries(study_view PUBLIC study lvgl)
+add_library(study_view STATIC src/app.cpp src/stats_chart.cpp src/morse_audio.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/fonts.S")
+target_link_libraries(study_view PUBLIC study lvgl PRIVATE ${CMAKE_DL_LIBS})
 
 add_executable(flashcardzero src/main.cpp src/keyboard.cpp)
 target_link_libraries(flashcardzero PRIVATE study_view)
@@ -75,10 +75,19 @@ if(BUILD_TESTING AND USE_DESKTOP)
     target_link_libraries(storage_test PRIVATE study)
     add_test(NAME storage COMMAND storage_test)
 
+    add_executable(csv_edit_test tests/csv_edit.cpp)
+    target_link_libraries(csv_edit_test PRIVATE study)
+    add_test(NAME csv_edit COMMAND csv_edit_test)
+
+    add_executable(morse_audio_test tests/morse_audio.cpp)
+    target_link_libraries(morse_audio_test PRIVATE study_view)
+    add_test(NAME morse_audio COMMAND morse_audio_test)
+    set_tests_properties(morse_audio PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
     add_executable(preview_test tests/preview.cpp src/keyboard.cpp)
     target_link_libraries(preview_test PRIVATE study_view)
     add_test(NAME preview COMMAND preview_test)
-    set_tests_properties(preview PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+    set_tests_properties(preview PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 endif()
 
 if(NOT USE_DESKTOP)
